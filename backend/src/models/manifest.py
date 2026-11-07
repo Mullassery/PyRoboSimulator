@@ -6,13 +6,16 @@ See docs/contracts/manifest-v1.schema.json for the JSON Schema mirror.
 
 import hashlib
 import json
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Union
+
+from typing_extensions import Annotated
 
 from pydantic import BaseModel, Field, field_validator
 
 SCHEMA_VERSION = "roboreco-manifest-v1"
 
 EntityRole = Literal["robot", "human", "vehicle", "obstacle", "static"]
+NonRobotEntityRole = Literal["human", "vehicle", "obstacle", "static"]
 SensorKind = Literal["rgb", "depth", "lidar", "thermal", "imu", "gps"]
 CollisionKind = Literal["sphere", "box", "mesh"]
 VisualKind = Literal["color", "mesh"]
@@ -77,7 +80,7 @@ class SensorSpec(BaseModel):
 
 class EntitySpec(BaseModel):
     name: str = Field(..., min_length=1, max_length=128, description="stable within scenario")
-    entity_type: EntityRole
+    entity_type: NonRobotEntityRole
     spawn: SpawnSpec
     collision: CollisionSpec
     visual: VisualSpec = Field(default_factory=lambda: VisualSpec(kind="color"))
@@ -122,7 +125,9 @@ class ScenarioManifest(BaseModel):
     timestep_s: float = Field(..., gt=0.0, le=0.1, description="physics step seconds")
     duration_s: float = Field(..., gt=0.0, le=3600.0)
     geo_origin: GeoOrigin = Field(default_factory=lambda: GeoOrigin(lat=0.0, lon=0.0))
-    entities: List[EntitySpec] = Field(..., min_length=1)
+    entities: List[
+        Annotated[Union[RobotSpec, EntitySpec], Field(discriminator="entity_type")]
+    ] = Field(..., min_length=1)
     environment: EnvironmentSpec = Field(default_factory=EnvironmentSpec)
     provenance: ProvenanceSpec = Field(default_factory=ProvenanceSpec)
 

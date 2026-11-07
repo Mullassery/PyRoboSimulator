@@ -1,18 +1,24 @@
 """ScenarioRunner: builds a deterministic MuJoCo world from a roboreco-manifest-v1.
 
-The runner owns canonical entity identity (`ent:<uuid5(seed, name)>`) and maps
-manifest collision specs onto the MuJoCo backend's real primitive/asset spawn
-path. Physics is unchanged: MuJoCoBackend remains the authoritative engine.
+The runner owns canonical entity identity (`ent:<uuid5(seed, name)>`), tints
+visuals from the manifest (presentation only), and maps collision specs onto
+the MuJoCo backend's real primitive/asset spawn path. Physics is unchanged:
+MuJoCoBackend remains the authoritative engine. Ground truth is derived from
+MuJoCo state (never from visuals).
 """
 
 import logging
+import math
 import uuid
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
-from src.models.manifest import ScenarioManifest
+from src.models.manifest import ScenarioManifest, EntitySpec
 
 logger = logging.getLogger(__name__)
+
+_GOAL_EPS_M = 0.05
+
 
 class EntityRole(Enum):
     """Whether an entity was spawned as a steerable robot or a plain object."""
@@ -26,7 +32,7 @@ def entity_uuid(manifest_seed: int, name: str) -> str:
     return "ent:" + str(uuid.uuid5(uuid.UUID(int=manifest_seed), name))
 
 
-def _collision_model_path(entity) -> str:
+def _collision_model_path(entity: EntitySpec) -> str:
     """Translate a manifest collision spec into a MuJoCo backend model path."""
     c = entity.collision
     if c.kind == "sphere":
@@ -44,6 +50,24 @@ def _collision_model_path(entity) -> str:
     raise ValueError(f"entity {entity.name}: unsupported collision kind {c.kind!r}")
 
 
+def _collision_block(entity: EntitySpec) -> Dict[str, Any]:
+    c = entity.collision
+    if c.kind == "sphere":
+        return {"kind": "sphere", "radius": c.radius, "mesh_ref": c.mesh_ref}
+    if c.kind == "box":
+        return {"kind": "box", "radius": None, "box": list(c.box), "mesh_ref": c.mesh_ref}
+    return {"kind": c.kind, "radius": None, "mesh_ref": c.mesh_ref}
+
+
+def _quat_to_mat(qv) -> List[List[float]]:
+    x, y, z, w = qv
+    return [
+        [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+        [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+        [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
+    ]
+
+
 class ScenarioRunner:
     """Deterministic manifest→MuJoCo scenario builder and stepping loop."""
 
@@ -59,6 +83,8 @@ class ScenarioRunner:
         self._reached: set = set()
         self._entity_cache: Dict[str, Dict[str, Any]] = {}
         self._last_states: Dict[str, Any] = {}
+        self._robot_sensors: List[Any] = []
+        self._calibrations: Dict[str, Dict[str, Any]] = {}
 
     # ---------------- construction ----------------
 
@@ -87,18 +113,13 @@ class ScenarioRunner:
             timestep_ms=manifest.timestep_s * 1000.0,
             seed=manifest.seed,
         )
-        runner = cls(manifest, backend)
-        runner._backend_initialize(config)
+        backend.initialize(config)
         for entity in manifest.entities:
             runner._spawn_entity(entity)
         return runner
 
-    def _backend_initialize(self, config) -> None:
-        self._backend.initialize(config)
-
-    def _spawn_entity(self, entity) -> None:
-        mid = self._manifest.seed
-        eid = entity_uuid(mid, entity.name)
+    def _spawn_entity(self, entity: EntitySpec) -> None:
+        eid = entity_uuid(self._manifest.seed, entity.name)
         if eid in set(self.entity_ids.values()):
             raise ValueError(f"duplicate entity id collision for {entity.name}")
         position = tuple(entity.spawn.position)
@@ -133,17 +154,101 @@ class ScenarioRunner:
         self.entity_ids[entity.name] = eid
         self._entity_roles[entity.name] = role
         self.visual[entity.name] = entity.visual.model_dump(mode="python")
+        if role is EntityRole.ROBOT:
+            self._attach_manifest_sensors(entity.name, entity)
         self._pending_events.append(
-            {
-                "kind": "entity_added",
-                "entity_ids": [eid],
-                "ts_sim_s": 0.0,
-                "seq": self._seq,
-                "data": {},
-            }
+            {"kind": "entity_added", "entity_ids": [eid], "ts_sim_s": 0.0,
+             "seq": self._seq, "data": {}}
         )
 
-    # ---------------- world-state/state access ----------------
+    # ---------------- sensors: attach / calibration ----------------
+
+    def _attach_manifest_sensors(self, robot_name: str, entity: EntitySpec) -> None:
+        if not getattr(entity, "sensors", None):
+            return
+        from src.simulators.backend_interface import (
+            CameraConfig,
+            IMUConfig,
+            LidarConfig,
+            SensorType,
+        )
+
+        type_map = {
+            "rgb": SensorType.RGB_CAMERA,
+            "depth": SensorType.DEPTH_CAMERA,
+            "thermal": SensorType.THERMAL_CAMERA,
+            "lidar": SensorType.LIDAR,
+            "imu": SensorType.IMU,
+        }
+        for spec in entity.sensors:
+            kind = spec.sensor_type
+            cal_over = spec.calibration or {}
+            mount = spec.mount
+            if kind in ("rgb", "depth", "thermal"):
+                cfg = CameraConfig(
+                    name=spec.sensor_id,
+                    sensor_type=type_map[kind],
+                    parent_link=mount.parent_frame,
+                    position=tuple(mount.position),
+                    rotation=tuple(mount.quaternion_xyzw),
+                    width=int(cal_over.get("width", 640)),
+                    height=int(cal_over.get("height", 480)),
+                    fov=float(cal_over.get("fov", 90.0)),
+                )
+            elif kind == "lidar":
+                cfg = LidarConfig(
+                    name=spec.sensor_id,
+                    parent_link=mount.parent_frame,
+                    position=tuple(mount.position),
+                    rotation=tuple(mount.quaternion_xyzw),
+                )
+            elif kind == "imu":
+                cfg = IMUConfig(
+                    name=spec.sensor_id,
+                    parent_link=mount.parent_frame,
+                    position=tuple(mount.position),
+                    rotation=tuple(mount.quaternion_xyzw),
+                )
+            else:  # gps generated synthetically later; metadata-only
+                continue
+            self._backend.attach_sensor(robot_name, cfg)
+            self._robot_sensors.append((robot_name, spec))
+            self._build_calibration_block(spec)
+
+    def _build_calibration_block(self, spec) -> None:
+        cal_over = spec.calibration or {}
+        block = {
+            "calibration_id": f"cal:{spec.sensor_id}",
+            "sensor_id": spec.sensor_id,
+            "sensor_type": spec.sensor_type,
+            "frame_id": spec.frame_id,
+            "parent_frame": spec.mount.parent_frame,
+            "extrinsics": {
+                "quaternion_xyzw": list(spec.mount.quaternion_xyzw),
+                "t": list(spec.mount.position),
+            },
+        }
+        if spec.sensor_type in ("rgb", "depth", "thermal"):
+            width = int(cal_over.get("width", 640))
+            height = int(cal_over.get("height", 480))
+            fov = float(cal_over.get("fov", 90.0))
+            f = 0.5 * height / math.tan(math.radians(fov) / 2)
+            block["intrinsics"] = {
+                "fx": f,
+                "fy": f,
+                "cx": width / 2.0,
+                "cy": height / 2.0,
+                "width": width,
+                "height": height,
+                "fov_deg": fov,
+            }
+            block["noise"] = cal_over.get("noise", {"model": "none", "params": {}})
+        self._calibrations[spec.sensor_id] = block
+
+    def calibrations(self) -> Dict[str, Dict[str, Any]]:
+        return {k: dict(v) for k, v in self._calibrations.items()}
+
+    # ---------------- state access ----------------
 
     def state_of(self, name: str):
         role = self._entity_roles.get(name)
@@ -153,24 +258,23 @@ class ScenarioRunner:
             return self._backend.get_robot_state(name)
         return self._backend.get_object_state(name)
 
-    # ---------------- simulation stepping ----------------
-
     # ---------------- world-state emission (worldstate-v1) ----------------
 
     def build_world_state(self) -> Dict[str, Any]:
         """Emit the canonical `worldstate-v1` snapshot for the current step."""
         for name, role in self._entity_roles.items():
-            if role is EntityRole.ROBOT:
-                s = self._backend.get_robot_state(name)
-            else:
-                s = self._backend.get_object_state(name)
+            st = (
+                self._backend.get_robot_state(name)
+                if role is EntityRole.ROBOT
+                else self._backend.get_object_state(name)
+            )
             self._entity_cache[name] = {
-                "position": [float(v) for v in s.position],
+                "position": [float(v) for v in st.position],
                 # backend state quaternions are already xyzw
-                "quaternion_xyzw": [float(v) for v in s.rotation],
-                "linear_velocity": [float(v) for v in s.linear_velocity],
+                "quaternion_xyzw": [float(v) for v in st.rotation],
+                "linear_velocity": [float(v) for v in st.linear_velocity],
             }
-            self._last_states[name] = s
+            self._last_states[name] = st
 
         events = self._take_pending_events()
         state = {
@@ -194,7 +298,7 @@ class ScenarioRunner:
                 return float(ts)
         return 0.0
 
-    def _entity_blocks(self):
+    def _entity_blocks(self) -> List[Dict[str, Any]]:
         entity_by_name = {e.name: e for e in self._manifest.entities}
         blocks = []
         for name, eid in self.entity_ids.items():
@@ -223,9 +327,9 @@ class ScenarioRunner:
             )
         return blocks
 
-    def _take_pending_events(self):
-        events = self._pending_events
-        self._pending_events = []
+    def _take_pending_events(self) -> List[Dict[str, Any]]:
+        events = list(self._pending_events)
+        self._pending_events.clear()
         if self._entity_events is not None:
             events.extend(self._entity_events)
             self._entity_events = None
@@ -233,9 +337,9 @@ class ScenarioRunner:
         events.extend(self._goal_events())
         return events
 
-    def _contact_events(self):
+    def _contact_events(self) -> List[Dict[str, Any]]:
         name_map = self._contact_name_maps()
-        out = []
+        out: List[Dict[str, Any]] = []
         seen = set()
         for c in self._backend.get_contacts():
             names = (name_map.get(c.body_a), name_map.get(c.body_b))
@@ -259,21 +363,20 @@ class ScenarioRunner:
             )
         return out
 
-    def _goal_events(self):
-        out = []
+    def _goal_events(self) -> List[Dict[str, Any]]:
+        out: List[Dict[str, Any]] = []
         for name in list(self._entity_cache):
-            e = self._name_entity(self._manifest, name)
+            e = self._name_entity(name)
             if e is None or e.goal is None:
                 continue
-            key = name
-            if key in self._reached:
+            if name in self._reached:
                 continue
             pos = self._entity_cache[name]["position"]
             d = (pos[0] - e.goal[0]) ** 2 + (pos[1] - e.goal[1]) ** 2 + (
                 pos[2] - e.goal[2]
             ) ** 2
             if d <= _GOAL_EPS_M**2:
-                self._reached.add(key)
+                self._reached.add(name)
                 out.append(
                     {
                         "kind": "goal_reached",
@@ -285,16 +388,15 @@ class ScenarioRunner:
                 )
         return out
 
-    @staticmethod
-    def _name_entity(manifest, name):
-        for e in manifest.entities:
+    def _name_entity(self, name: str):
+        for e in self._manifest.entities:
             if e.name == name:
                 return e
         return None
 
-    def _contact_name_maps(self):
+    def _contact_name_maps(self) -> Dict[str, str]:
         """Map both body names and geom names (what contacts report) to entity ids."""
-        body_to_entity = {}
+        body_to_entity: Dict[str, str] = {}
         for name, role in self._entity_roles.items():
             if role is EntityRole.ROBOT:
                 entry = getattr(self._backend, "_robots", {}).get(name)
@@ -304,8 +406,8 @@ class ScenarioRunner:
                 continue
             body_to_entity[entry.body_name] = self.entity_ids[name]
 
-        model = getattr(self._backend, "_model", None)
         out = dict(body_to_entity)
+        model = getattr(self._backend, "_model", None)
         if model is not None:
             import mujoco as _mj
 
@@ -313,11 +415,9 @@ class ScenarioRunner:
                 bid = int(model.geom_bodyid[gid])
                 gname = _mj.mj_id2name(model, _mj.mjtObj.mjOBJ_GEOM, gid)
                 bname = _mj.mj_id2name(model, _mj.mjtObj.mjOBJ_BODY, bid)
-                eid = None
-                if bname in body_to_entity:
-                    eid = body_to_entity[bname]
-                elif gname and gname in body_to_entity:
-                    eid = body_to_entity[gname]
+                eid = body_to_entity.get(bname) or (
+                    body_to_entity.get(gname) if gname else None
+                )
                 if eid and gname:
                     out[gname] = eid
         return out
@@ -334,17 +434,132 @@ class ScenarioRunner:
             }
         )
 
+    # ---------------- simulation stepping ----------------
+
     def step(self, num_steps: int = 1):
         return self._backend.step(num_steps)
 
+    # ---------------- ground truth ----------------
 
-_GOAL_EPS_M = 0.05
+    def _camera_world_pose(self, robot_name: str, spec):
+        import mujoco as _mj
 
+        sensor_id = f"{robot_name}_{spec.sensor_id}"
+        entry = getattr(self._backend, "_sensors", {}).get(sensor_id)
+        cam_name = entry.camera_name if entry else None
+        model = self._backend._model
+        data = self._backend._data
+        cam_id = _mj.mj_name2id(model, _mj.mjtObj.mjOBJ_CAMERA, cam_name)
+        pos = tuple(float(v) for v in data.cam_xpos[cam_id])
+        mat = data.cam_xmat[cam_id].reshape(3, 3)
+        return pos, [[float(mat[i][j]) for j in range(3)] for i in range(3)]
 
-def _collision_block(entity) -> Dict[str, Any]:
-    c = entity.collision
-    if c.kind == "sphere":
-        return {"kind": "sphere", "radius": c.radius, "mesh_ref": c.mesh_ref}
-    if c.kind == "box":
-        return {"kind": "box", "radius": None, "box": list(c.box), "mesh_ref": c.mesh_ref}
-    return {"kind": c.kind, "radius": None, "mesh_ref": c.mesh_ref}
+    def _camera_sensors(self):
+        return [
+            (rn, spec)
+            for (rn, spec) in self._robot_sensors
+            if spec.sensor_type in ("rgb", "depth", "thermal")
+        ]
+
+    def _half_extents(self, entity: EntitySpec):
+        c = entity.collision
+        if c.kind == "sphere" and c.radius:
+            r = float(c.radius)
+            return [r, r, r]
+        if c.kind == "box" and c.box:
+            return [b / 2.0 for b in c.box]
+        return None
+
+    def _project_bbox(self, world_Rcam, cam_pos, pose, half_extents, intr):
+        """Project oriented-box corners into image pixels (MuJoCo cam frame).
+
+        MuJoCo camera: looks down local -z, x right, y up.
+        """
+        fx = fy = intr["fy"]
+        cx, cy = intr["cx"], intr["cy"]
+        Re = _quat_to_mat(pose["quaternion_xyzw"])
+        pos = pose["position"]
+        us: List[float] = []
+        vs: List[float] = []
+        zs: List[float] = []
+        corners = []
+        he = half_extents
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                for sz in (-1, 1):
+                    corners.append((sx * he[0], sy * he[1], sz * he[2]))
+        for corner in corners:
+            pw = [
+                pos[k] + Re[i][0] * corner[0] + Re[i][1] * corner[1]
+                + Re[i][2] * corner[2]
+                for i, k in enumerate((0, 1, 2))
+            ]
+            d = [pw[k] - cam_pos[k] for k in range(3)]
+            pl = [
+                world_Rcam[0][0] * d[0] + world_Rcam[1][0] * d[1]
+                + world_Rcam[2][0] * d[2],
+                world_Rcam[0][1] * d[0] + world_Rcam[1][1] * d[1]
+                + world_Rcam[2][1] * d[2],
+                world_Rcam[0][2] * d[0] + world_Rcam[1][2] * d[1]
+                + world_Rcam[2][2] * d[2],
+            ]
+            lz = -pl[2]
+            if lz <= 0:
+                return None
+            us.append(fx * pl[0] / lz + cx)
+            vs.append(cy - fy * pl[1] / lz)
+            zs.append(lz)
+        return us, vs, zs
+
+    def ground_truth(self) -> Dict[str, Dict[str, Any]]:
+        """Entity poses + per-camera 2D bbox ground truth, from MuJoCo state only."""
+        for name in self.entity_ids:
+            role = self._entity_roles[name]
+            st = (
+                self._backend.get_robot_state(name)
+                if role is EntityRole.ROBOT
+                else self._backend.get_object_state(name)
+            )
+            self._entity_cache[name] = {
+                "position": [float(v) for v in st.position],
+                "quaternion_xyzw": [float(v) for v in st.rotation],
+            }
+
+        cams = []
+        for robot_name, spec in self._camera_sensors():
+            cam_pos, R = self._camera_world_pose(robot_name, spec)
+            cams.append((robot_name, spec, R, cam_pos))
+
+        entity_by_name = {e.name: e for e in self._manifest.entities}
+        out: Dict[str, Dict[str, Any]] = {}
+        for name in self.entity_ids:
+            eid = self.entity_ids[name]
+            pose = self._entity_cache[name]
+            half = self._half_extents(entity_by_name[name])
+            bbox: Dict[str, Any] = {}
+            for robot_name, spec, R, cam_pos in cams:
+                key = f"{self.entity_ids[robot_name]}/{spec.sensor_id}"
+                if half is None:
+                    bbox[key] = None
+                    continue
+                proj = self._project_bbox(
+                    R, cam_pos, pose, half, self._calibrations[spec.sensor_id]["intrinsics"]
+                )
+                if proj is None:
+                    bbox[key] = None
+                    continue
+                us, vs, zs = proj
+                span = max(max(us) - min(us), max(vs) - min(vs))
+                if span < 1.0:
+                    bbox[key] = None
+                    continue
+                bbox[key] = [
+                    float(min(us)), float(min(vs)), float(max(us)), float(max(vs)),
+                ]
+            out[eid] = {
+                "position3d": list(pose["position"]),
+                "quaternion_xyzw": list(pose["quaternion_xyzw"]),
+                "bbox2d": bbox,
+                "sim_time_s": self._current_time_s(),
+            }
+        return out

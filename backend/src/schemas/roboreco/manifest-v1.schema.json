@@ -84,7 +84,6 @@
         },
         "entity_type": {
           "enum": [
-            "robot",
             "human",
             "vehicle",
             "obstacle",
@@ -215,6 +214,165 @@
       "title": "ProvenanceSpec",
       "type": "object"
     },
+    "RobotSpec": {
+      "properties": {
+        "collision": {
+          "$ref": "#/$defs/CollisionSpec"
+        },
+        "dynamic": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "default: entity_type != 'static'",
+          "title": "Dynamic"
+        },
+        "entity_type": {
+          "const": "robot",
+          "default": "robot",
+          "title": "Entity Type",
+          "type": "string"
+        },
+        "goal": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "moving agents: goal position meters",
+          "title": "Goal"
+        },
+        "name": {
+          "description": "stable within scenario",
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "sensors": {
+          "items": {
+            "$ref": "#/$defs/SensorSpec"
+          },
+          "title": "Sensors",
+          "type": "array"
+        },
+        "spawn": {
+          "$ref": "#/$defs/SpawnSpec"
+        },
+        "visual": {
+          "$ref": "#/$defs/VisualSpec"
+        }
+      },
+      "required": [
+        "name",
+        "spawn",
+        "collision"
+      ],
+      "title": "RobotSpec",
+      "type": "object"
+    },
+    "SensorMount": {
+      "properties": {
+        "parent_frame": {
+          "default": "robot/base",
+          "title": "Parent Frame",
+          "type": "string"
+        },
+        "position": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Position",
+          "type": "array"
+        },
+        "quaternion_xyzw": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "title": "Quaternion Xyzw",
+          "type": "array"
+        }
+      },
+      "title": "SensorMount",
+      "type": "object"
+    },
+    "SensorSpec": {
+      "properties": {
+        "calibration": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "optional overrides (intrinsics, noise params)",
+          "title": "Calibration"
+        },
+        "frame_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Frame Id",
+          "type": "string"
+        },
+        "mount": {
+          "$ref": "#/$defs/SensorMount"
+        },
+        "rate_hz": {
+          "exclusiveMinimum": 0.0,
+          "maximum": 1000.0,
+          "title": "Rate Hz",
+          "type": "number"
+        },
+        "sensor_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Sensor Id",
+          "type": "string"
+        },
+        "sensor_type": {
+          "enum": [
+            "rgb",
+            "depth",
+            "lidar",
+            "thermal",
+            "imu",
+            "gps"
+          ],
+          "title": "Sensor Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sensor_id",
+        "sensor_type",
+        "rate_hz",
+        "frame_id"
+      ],
+      "title": "SensorSpec",
+      "type": "object"
+    },
     "SpawnSpec": {
       "properties": {
         "position": {
@@ -303,7 +461,24 @@
     },
     "entities": {
       "items": {
-        "$ref": "#/$defs/EntitySpec"
+        "discriminator": {
+          "mapping": {
+            "human": "#/$defs/EntitySpec",
+            "obstacle": "#/$defs/EntitySpec",
+            "robot": "#/$defs/RobotSpec",
+            "static": "#/$defs/EntitySpec",
+            "vehicle": "#/$defs/EntitySpec"
+          },
+          "propertyName": "entity_type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/RobotSpec"
+          },
+          {
+            "$ref": "#/$defs/EntitySpec"
+          }
+        ]
       },
       "minItems": 1,
       "title": "Entities",
