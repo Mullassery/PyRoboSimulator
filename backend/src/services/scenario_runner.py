@@ -11,9 +11,9 @@ import logging
 import math
 import uuid
 from enum import Enum
-from typing import Any, Dict, List
+from typing import Any
 
-from src.models.manifest import ScenarioManifest, EntitySpec
+from src.models.manifest import EntitySpec, ScenarioManifest
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +50,7 @@ def _collision_model_path(entity: EntitySpec) -> str:
     raise ValueError(f"entity {entity.name}: unsupported collision kind {c.kind!r}")
 
 
-def _collision_block(entity: EntitySpec) -> Dict[str, Any]:
+def _collision_block(entity: EntitySpec) -> dict[str, Any]:
     c = entity.collision
     if c.kind == "sphere":
         return {"kind": "sphere", "radius": c.radius, "mesh_ref": c.mesh_ref}
@@ -59,7 +59,7 @@ def _collision_block(entity: EntitySpec) -> Dict[str, Any]:
     return {"kind": c.kind, "radius": None, "mesh_ref": c.mesh_ref}
 
 
-def _quat_to_mat(qv) -> List[List[float]]:
+def _quat_to_mat(qv) -> list[list[float]]:
     x, y, z, w = qv
     return [
         [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
@@ -74,17 +74,17 @@ class ScenarioRunner:
     def __init__(self, manifest: ScenarioManifest, backend) -> None:
         self._manifest = manifest
         self._backend = backend
-        self._entity_roles: Dict[str, EntityRole] = {}
-        self.entity_ids: Dict[str, str] = {}
-        self.visual: Dict[str, Dict[str, Any]] = {}
+        self._entity_roles: dict[str, EntityRole] = {}
+        self.entity_ids: dict[str, str] = {}
+        self.visual: dict[str, dict[str, Any]] = {}
         self._seq = 0
         self._pending_events: list = []
         self._entity_events = None
         self._reached: set = set()
-        self._entity_cache: Dict[str, Dict[str, Any]] = {}
-        self._last_states: Dict[str, Any] = {}
-        self._robot_sensors: List[Any] = []
-        self._calibrations: Dict[str, Dict[str, Any]] = {}
+        self._entity_cache: dict[str, dict[str, Any]] = {}
+        self._last_states: dict[str, Any] = {}
+        self._robot_sensors: list[Any] = []
+        self._calibrations: dict[str, dict[str, Any]] = {}
 
     # ---------------- construction ----------------
 
@@ -93,7 +93,9 @@ class ScenarioRunner:
         cls, manifest: ScenarioManifest, mujoco_backend_cls=None
     ) -> "ScenarioRunner":
         if mujoco_backend_cls is None:
-            from src.simulators.mujoco_backend import MuJoCoBackend as mujoco_backend_cls  # noqa: N813
+            from src.simulators.mujoco_backend import (
+                MuJoCoBackend as mujoco_backend_cls,
+            )
 
         backend = mujoco_backend_cls(seed=manifest.seed)
         runner = cls(manifest, backend)
@@ -245,7 +247,7 @@ class ScenarioRunner:
             block["noise"] = cal_over.get("noise", {"model": "none", "params": {}})
         self._calibrations[spec.sensor_id] = block
 
-    def calibrations(self) -> Dict[str, Dict[str, Any]]:
+    def calibrations(self) -> dict[str, dict[str, Any]]:
         return {k: dict(v) for k, v in self._calibrations.items()}
 
     # ---------------- state access ----------------
@@ -260,7 +262,7 @@ class ScenarioRunner:
 
     # ---------------- world-state emission (worldstate-v1) ----------------
 
-    def build_world_state(self) -> Dict[str, Any]:
+    def build_world_state(self) -> dict[str, Any]:
         """Emit the canonical `worldstate-v1` snapshot for the current step."""
         for name, role in self._entity_roles.items():
             st = (
@@ -298,7 +300,7 @@ class ScenarioRunner:
                 return float(ts)
         return 0.0
 
-    def _entity_blocks(self) -> List[Dict[str, Any]]:
+    def _entity_blocks(self) -> list[dict[str, Any]]:
         entity_by_name = {e.name: e for e in self._manifest.entities}
         blocks = []
         for name, eid in self.entity_ids.items():
@@ -327,7 +329,7 @@ class ScenarioRunner:
             )
         return blocks
 
-    def _take_pending_events(self) -> List[Dict[str, Any]]:
+    def _take_pending_events(self) -> list[dict[str, Any]]:
         events = list(self._pending_events)
         self._pending_events.clear()
         if self._entity_events is not None:
@@ -337,9 +339,9 @@ class ScenarioRunner:
         events.extend(self._goal_events())
         return events
 
-    def _contact_events(self) -> List[Dict[str, Any]]:
+    def _contact_events(self) -> list[dict[str, Any]]:
         name_map = self._contact_name_maps()
-        out: List[Dict[str, Any]] = []
+        out: list[dict[str, Any]] = []
         seen = set()
         for c in self._backend.get_contacts():
             names = (name_map.get(c.body_a), name_map.get(c.body_b))
@@ -363,8 +365,8 @@ class ScenarioRunner:
             )
         return out
 
-    def _goal_events(self) -> List[Dict[str, Any]]:
-        out: List[Dict[str, Any]] = []
+    def _goal_events(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
         for name in list(self._entity_cache):
             e = self._name_entity(name)
             if e is None or e.goal is None:
@@ -394,9 +396,9 @@ class ScenarioRunner:
                 return e
         return None
 
-    def _contact_name_maps(self) -> Dict[str, str]:
+    def _contact_name_maps(self) -> dict[str, str]:
         """Map both body names and geom names (what contacts report) to entity ids."""
-        body_to_entity: Dict[str, str] = {}
+        body_to_entity: dict[str, str] = {}
         for name, role in self._entity_roles.items():
             if role is EntityRole.ROBOT:
                 entry = getattr(self._backend, "_robots", {}).get(name)
@@ -423,21 +425,86 @@ class ScenarioRunner:
         return out
 
     def emit_entity_added(self, name: str) -> None:
-        self._entity_events = self._entity_events or []
-        self._entity_events.append(
-            {
-                "kind": "entity_added",
-                "entity_ids": [self.entity_ids[name]],
-                "ts_sim_s": self._current_time_s(),
-                "seq": self._seq,
-                "data": {},
-            }
-        )
+        self._push_event("entity_added", [self.entity_ids[name]], {})
 
     # ---------------- simulation stepping ----------------
 
     def step(self, num_steps: int = 1):
         return self._backend.step(num_steps)
+
+    # ---------------- runtime mutation (env-change events) ----------------
+
+    def add_entity(self, spec: EntitySpec) -> str:
+        """Spawn an entity mid-run and emit entity_added + env_changed."""
+        for existing in self._manifest.entities:
+            if existing.name == spec.name:
+                raise ValueError(f"entity {spec.name}: already present")
+        eid = entity_uuid(self._manifest.seed, spec.name)
+        model_path = _collision_model_path(spec)
+        role = EntityRole.ROBOT if spec.entity_type == "robot" else EntityRole.OBJECT
+        if role is EntityRole.ROBOT:
+            from src.simulators.backend_interface import RobotConfig, RobotType
+
+            cfg = RobotConfig(
+                name=spec.name,
+                robot_type=RobotType.CUSTOM,
+                model_path=model_path,
+                position=tuple(spec.spawn.position),
+                rotation=tuple(spec.spawn.quaternion_xyzw),
+                fixed_base=False,
+            )
+            self._backend.spawn_robot(cfg)
+        else:
+            self._backend.spawn_object(
+                name=spec.name,
+                model_path=model_path,
+                position=tuple(spec.spawn.position),
+                rotation=tuple(spec.spawn.quaternion_xyzw),
+                metadata={
+                    "static": not spec.resolved_dynamic(),
+                    "entity_id": eid,
+                    "entity_type": spec.entity_type,
+                },
+            )
+        self.entity_ids[spec.name] = eid
+        self._entity_roles[spec.name] = role
+        self.visual[spec.name] = spec.visual.model_dump(mode="python")
+        if role is EntityRole.ROBOT:
+            self._attach_manifest_sensors(spec.name, spec)
+        self._manifest.entities.append(spec)
+        self._push_event("entity_added", [eid], {"name": spec.name})
+        self._push_event("env_changed", [eid], {"action": "added", "name": spec.name})
+        return eid
+
+    def remove_entity(self, name: str) -> None:
+        """Remove an entity mid-run and emit entity_removed + env_changed."""
+        if name not in self._entity_roles:
+            raise KeyError(name)
+        role = self._entity_roles.pop(name)
+        eid = self.entity_ids.pop(name)
+        self.visual.pop(name, None)
+        self._entity_cache.pop(name, None)
+        self._last_states.pop(name, None)
+        self._reached.discard(name)
+        if role is EntityRole.ROBOT:
+            self._backend.remove_robot(name)
+        else:
+            self._backend.remove_object(name)
+        self._manifest.entities = [e for e in self._manifest.entities if e.name != name]
+        self._push_event("entity_removed", [eid], {"name": name})
+        self._push_event("env_changed", [eid], {"action": "removed", "name": name})
+
+    def _push_event(self, kind: str, entity_ids: list, data: dict[str, Any]) -> None:
+        self._entity_events = self._entity_events or []
+        self._entity_events.append(
+            {
+                "kind": kind,
+                "entity_ids": entity_ids,
+                "ts_sim_s": self._current_time_s(),
+                "seq": self._seq,
+                "data": data,
+            }
+        )
 
     # ---------------- ground truth ----------------
 
@@ -479,9 +546,8 @@ class ScenarioRunner:
         cx, cy = intr["cx"], intr["cy"]
         Re = _quat_to_mat(pose["quaternion_xyzw"])
         pos = pose["position"]
-        us: List[float] = []
-        vs: List[float] = []
-        zs: List[float] = []
+        us: list[float] = []
+        vs: list[float] = []
         corners = []
         he = half_extents
         for sx in (-1, 1):
@@ -508,10 +574,9 @@ class ScenarioRunner:
                 return None
             us.append(fx * pl[0] / lz + cx)
             vs.append(cy - fy * pl[1] / lz)
-            zs.append(lz)
-        return us, vs, zs
+        return us, vs
 
-    def ground_truth(self) -> Dict[str, Dict[str, Any]]:
+    def ground_truth(self) -> dict[str, dict[str, Any]]:
         """Entity poses + per-camera 2D bbox ground truth, from MuJoCo state only."""
         for name in self.entity_ids:
             role = self._entity_roles[name]
@@ -531,12 +596,12 @@ class ScenarioRunner:
             cams.append((robot_name, spec, R, cam_pos))
 
         entity_by_name = {e.name: e for e in self._manifest.entities}
-        out: Dict[str, Dict[str, Any]] = {}
+        out: dict[str, dict[str, Any]] = {}
         for name in self.entity_ids:
             eid = self.entity_ids[name]
             pose = self._entity_cache[name]
             half = self._half_extents(entity_by_name[name])
-            bbox: Dict[str, Any] = {}
+            bbox: dict[str, Any] = {}
             for robot_name, spec, R, cam_pos in cams:
                 key = f"{self.entity_ids[robot_name]}/{spec.sensor_id}"
                 if half is None:
@@ -548,7 +613,7 @@ class ScenarioRunner:
                 if proj is None:
                     bbox[key] = None
                     continue
-                us, vs, zs = proj
+                us, vs = proj
                 span = max(max(us) - min(us), max(vs) - min(vs))
                 if span < 1.0:
                     bbox[key] = None
