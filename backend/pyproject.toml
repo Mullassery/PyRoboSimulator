@@ -126,6 +126,13 @@ dashboard = [
     "textual>=0.47.0",
 ]
 
+# roboreco-v1 MCAP recording (src/services/recorder.py). JSON-encoded channels
+# written with the core mcap writer per the PHASE1 architecture recording
+# profile (robotics-ecosystem/PHASE1_ARCHITECTURE.md §6).
+record = [
+    "mcap>=1.2.0",
+]
+
 [tool.black]
 line-length = 100
 target-version = ['py310']
