@@ -116,6 +116,13 @@ class ScenarioRunner:
             seed=manifest.seed,
         )
         backend.initialize(config)
+        set_geo = getattr(backend, "set_geo_origin", None)
+        if set_geo is not None:
+            set_geo(
+                lat=float(manifest.geo_origin.lat),
+                lon=float(manifest.geo_origin.lon),
+                alt=float(manifest.geo_origin.altitude),
+            )
         for entity in manifest.entities:
             runner._spawn_entity(entity)
         return runner
@@ -181,6 +188,7 @@ class ScenarioRunner:
             "thermal": SensorType.THERMAL_CAMERA,
             "lidar": SensorType.LIDAR,
             "imu": SensorType.IMU,
+            "gps": SensorType.GPS,
         }
         for spec in entity.sensors:
             kind = spec.sensor_type
@@ -211,7 +219,17 @@ class ScenarioRunner:
                     position=tuple(mount.position),
                     rotation=tuple(mount.quaternion_xyzw),
                 )
-            else:  # gps generated synthetically later; metadata-only
+            elif kind == "gps":
+                from src.simulators.backend_interface import SensorConfig
+
+                cfg = SensorConfig(
+                    name=spec.sensor_id,
+                    sensor_type=type_map[kind],
+                    parent_link=mount.parent_frame,
+                    position=tuple(mount.position),
+                    rotation=tuple(mount.quaternion_xyzw),
+                )
+            else:
                 continue
             self._backend.attach_sensor(robot_name, cfg)
             self._robot_sensors.append((robot_name, spec))

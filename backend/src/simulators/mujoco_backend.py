@@ -31,7 +31,9 @@ the backend without MuJoCo installed raises a clear `ImportError`.
 """
 
 import logging
+import math
 import os
+from types import MappingProxyType
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -51,9 +53,12 @@ from src.simulators.backend_interface import (
     SimulatorType,
     WorldConfig,
 )
+from src.sensors.noise_models import ThermalEmissivityModel
 from src.simulators.rng import make_rng
 
 logger = logging.getLogger(__name__)
+
+_M_PER_DEG_LAT = 111320.0
 
 try:
     import mujoco
@@ -91,6 +96,7 @@ class _RobotEntry:
 class _ObjectEntry:
     model_path: str
     body_name: str
+    metadata: Optional[Dict[str, Any]] = None
 
 
 @dataclass
@@ -101,6 +107,7 @@ class _SensorEntry:
 
 
 class MuJoCoBackend(SimulatorBackend):
+    CEP_DEFAULT_M: float = 2.0  # GPS circular error probability (50%), meters
     """MuJoCo backend - real physics via the official `mujoco` Python bindings.
 
     Optimized for RL research and fast, dependency-light simulation. Unlike
@@ -141,6 +148,9 @@ class MuJoCoBackend(SimulatorBackend):
         self._objects: Dict[str, _ObjectEntry] = {}
         self._sensors: Dict[str, _SensorEntry] = {}
         self._prev_body_lin_vel: Dict[str, np.ndarray] = {}
+        self._geo_origin: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+        self._gps_calls: Dict[str, int] = {}
+        self._thermal_calls: Dict[str, int] = {}
 
         self._renderer: Optional["mujoco.Renderer"] = None
         self._renderer_size: Tuple[int, int] = (480, 640)  # (height, width)
@@ -584,7 +594,9 @@ class MuJoCoBackend(SimulatorBackend):
         self._recompile()
 
         body_name = f"{prefix}{root_body_name}" if root_body_name else prefix.rstrip("_")
-        self._objects[name] = _ObjectEntry(model_path=model_path, body_name=body_name)
+        self._objects[name] = _ObjectEntry(
+            model_path=model_path, body_name=body_name, metadata=metadata
+        )
         return name
 
     def remove_object(self, object_name: str) -> None:
@@ -691,6 +703,11 @@ class MuJoCoBackend(SimulatorBackend):
             raw = self.get_lidar_scan(robot_name, sensor_name)
         elif entry.config.sensor_type == SensorType.IMU:
             raw = self.get_imu_data(robot_name, sensor_name)
+        elif entry.config.sensor_type == SensorType.GPS:
+            cep = getattr(entry.config, "cep_m", None)
+            raw = self.get_gps_data(robot_name, cep_m=cep)
+        elif entry.camera_name and entry.config.sensor_type == SensorType.THERMAL_CAMERA:
+            raw = self.get_thermal_image(robot_name, sensor_name)
         elif entry.camera_name:
             raw = self.get_camera_image(robot_name, sensor_name)
         else:
@@ -823,12 +840,164 @@ class MuJoCoBackend(SimulatorBackend):
             "timestamp": float(self._data.time),
         }
 
+    _AMBIENT_C: float = 20.0  # scene/environment reference temperature (degC)
+    _ENTITY_TEMPS_C = MappingProxyType(
+        {
+            "robot": 35.0,  # self-heating electronics / actuation
+            "human": 36.5,
+            "vehicle": 30.0,
+            "obstacle": 22.0,
+            # "static" and unknown bodies stay at ambient (default)
+        }
+    )
+    _THERMAL_NOISE_STD_C: float = 0.2
+
+    def _thermal_apparent(
+        self, object_temp_c: float, material: str, ambient_temp_c: float
+    ) -> float:
+        """Apparent brightness temperature via the shared emissivity model."""
+        model = ThermalEmissivityModel()
+        return float(model.apparent_temperature(object_temp_c, material, ambient_temp_c))
+
+    def _thermal_body_temps(self) -> Dict[str, float]:
+        """Body name -> true temperature (degC) for entities in the scene."""
+        out: Dict[str, float] = {"world": self._AMBIENT_C}
+        for entry in self._robots.values():
+            out[entry.body_name] = self._ENTITY_TEMPS_C.get("robot", 35.0)
+        for entry in self._objects.values():
+            etype = (entry.metadata or {}).get("entity_type", "static")
+            out[entry.body_name] = self._ENTITY_TEMPS_C.get(etype, self._AMBIENT_C)
+        return out
+
+    def get_thermal_image(self, robot_name: str, camera_name: str) -> Dict[str, Any]:
+        """Ray-grid thermal generator: material emissivity (shared model from
+        src/sensors/noise_models.py) rendered against scene entities.
+
+        Background/unknown bodies sit at ambient; contact-related material
+        classes reuse the SimulationEngine emissivity constants via
+        ThermalEmissivityModel.
+        """
+        sensor_id = f"{robot_name}_{camera_name}"
+        entry = self._sensors.get(sensor_id)
+        if entry is None or not entry.camera_name:
+            raise KeyError(f"Camera sensor not found: {sensor_id}")
+        width = int(getattr(entry.config, "width", 64))
+        height = int(getattr(entry.config, "height", 48))
+        fov = float(getattr(entry.config, "fov", 90.0))
+
+        cam_id = mujoco.mj_name2id(
+            self._model, mujoco.mjtObj.mjOBJ_CAMERA, entry.camera_name
+        )
+        origin = np.array(self._data.cam_xpos[cam_id], dtype=np.float64)
+        R = self._data.cam_xmat[cam_id].reshape(3, 3)
+
+        f_y = 0.5 * height / math.tan(math.radians(fov) / 2.0)
+        f_x = f_y  # work in a square-pixel approximation
+        cx, cy = width / 2.0, height / 2.0
+
+        body_temps = self._thermal_body_temps()
+        ambient = self._AMBIENT_C
+        # Exclude the robot's own body: the camera sits inside its geometry.
+        robot_entry = self._robots.get(robot_name)
+        body_exclude = -1
+        if robot_entry is not None:
+            body_exclude = int(
+                mujoco.mj_name2id(
+                    self._model, mujoco.mjtObj.mjOBJ_BODY, robot_entry.body_name
+                )
+            )
+
+        cols = np.arange(width) - cx
+        rows = cy - np.arange(height)
+        rays = []
+        for r in rows:
+            for c in cols:
+                d_cam = np.array([c / f_x, r / f_y, -1.0])
+                d_world = R @ d_cam
+                n = np.linalg.norm(d_world)
+                rays.append(d_world / n if n > 0 else d_world)
+        geom_id = np.array([-1], dtype=np.int32)
+        temps = np.zeros(height * width, dtype=np.float32)
+        for idx, d in enumerate(rays):
+            dist = mujoco.mj_ray(
+                self._model,
+                self._data,
+                origin,
+                d,
+                None,
+                1,
+                body_exclude,
+                geom_id,
+            )
+            if dist is not None and dist >= 0 and geom_id[0] >= 0:
+                bid = int(self._model.geom_bodyid[geom_id[0]])
+                bname = self._model.body(bid).name
+                obj_temp = body_temps.get(bname, ambient)
+                material = "asphalt" if bname == "world" else "concrete"
+            else:
+                obj_temp = ambient
+                material = "asphalt"
+            temps[idx] = self._thermal_apparent(obj_temp, material, ambient)
+
+        call_index = self._thermal_calls.get(sensor_id, 0)
+        self._thermal_calls[sensor_id] = call_index + 1
+        rng = np.random.default_rng((self._seed, call_index, 7919))
+        noise = rng.normal(0.0, self._THERMAL_NOISE_STD_C, temps.shape)
+        temps = np.clip(
+            temps + noise, ambient - 3.0, 60.0
+        ).astype(np.float32)
+
+        return {
+            "image": temps.reshape(height, width),
+            "width": width,
+            "height": height,
+            "fov": fov,
+            "ambient_temp_c": ambient,
+            "timestamp": float(self._data.time),
+        }
+
     # ==================== PHYSICS & DYNAMICS ====================
 
     def set_gravity(self, gravity: Tuple[float, float, float]) -> None:
         self._spec.option.gravity = list(gravity)
         if self._model is not None:
             self._model.opt.gravity[:] = gravity
+
+    def set_geo_origin(self, lat: float, lon: float, alt: float) -> None:
+        """Anchor for GPS conversion: +x/east, +y/north, +z/altitude."""
+        self._geo_origin = (float(lat), float(lon), float(alt))
+
+    def get_gps_data(
+        self, robot_name: str, cep_m: Optional[float] = None
+    ) -> Dict[str, Any]:
+        """GPS fix from body pose + stored geo origin, with circular-error-prob
+        noise (Gaussian sigma = cep_m / 1.1774; deterministic via seed)."""
+        if robot_name not in self._robots:
+            raise KeyError(f"Robot not found: {robot_name}")
+        position, _, _, _ = self._body_state(self._robots[robot_name].body_name)
+        lat0, lon0, alt0 = self._geo_origin
+        cep = self.CEP_DEFAULT_M if cep_m is None else float(cep_m)
+        sigma = cep / 1.1774  # CEP50 = ~1.1774 sigma for 2D gaussian
+
+        call_index = self._gps_calls.get(robot_name, 0)
+        self._gps_calls[robot_name] = call_index + 1
+        rng = np.random.default_rng((self._seed, call_index))
+
+        lat = lat0 + position[1] / _M_PER_DEG_LAT
+        lon = lon0 + position[0] / (_M_PER_DEG_LAT * math.cos(math.radians(lat0)))
+        alt = alt0 + position[2]
+        if sigma > 0:
+            dx = float(rng.normal(0.0, sigma))
+            dy = float(rng.normal(0.0, sigma))
+            lon += dx / (_M_PER_DEG_LAT * math.cos(math.radians(lat0)))
+            lat += dy / _M_PER_DEG_LAT
+        return {
+            "lat": float(lat),
+            "lon": float(lon),
+            "alt": float(alt),
+            "cep_m": cep,
+            "timestamp": float(self._data.time),
+        }
 
     def get_gravity(self) -> Tuple[float, float, float]:
         if self._model is not None:
