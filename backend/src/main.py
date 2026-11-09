@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config.settings import Settings
 from db.session import get_db
-from routers import auth, health, results, simulations, visualization
+from routers import auth, health, results, sessions, simulations, visualization
 from services.health import check_cache, check_database
 from services.monitoring import PrometheusMiddleware, metrics_endpoint
 
@@ -98,6 +98,7 @@ app.include_router(health.router, prefix="/api/v1", tags=["Health"])
 app.include_router(auth.router, prefix="/api/v1", tags=["Auth"])
 app.include_router(simulations.router, prefix="/api/v1")
 app.include_router(results.router, prefix="/api/v1")
+app.include_router(sessions.router, prefix="/api/v1")
 app.include_router(visualization.router)  # WebSocket routes (no prefix)
 
 

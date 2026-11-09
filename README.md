@@ -201,6 +201,60 @@ print(summary["collision_count"], summary["goal_reached_count"])
 
 Key backend endpoints: `POST/GET/PUT/DELETE /api/v1/simulations`, `.../{id}/start|stop|status|results|agents|summary|stream` (SSE), plus `GET /health`, `/ready`, `/metrics`. Full list in `backend/docs/`.
 
+## Manifest-driven sessions (roboreco contracts)
+
+The MuJoCo backend gained a reproducible scenario pipeline that emits canonical
+contracts shared across the robotics estate (see
+`../robotics-ecosystem/PHASE1_ARCHITECTURE.md`). Physics stays unchanged; these
+features wrap it.
+
+**Scenario manifests `roboreco-manifest-v1`.** Describe a world declaratively:
+seeded entities (`robot|human|vehicle|obstacle|static`), spawn poses,
+collision kinds (sphere/box/mesh), visuals, sensors (mount + calibration).
+`backend/src/models/manifest.py` validates and produces a canonical hash, so
+identical manifests always build identical worlds. A JSON-Schema mirror lives
+at `backend/src/schemas/roboreco/manifest-v1.schema.json` and there is a test
+asserting the mirror matches the pydantic model.
+
+```python
+from src.models.manifest import SCHEMA_VERSION, ScenarioManifest
+from src.services.scenario_runner import ScenarioRunner
+
+runner = ScenarioRunner.from_manifest(ScenarioManifest.model_validate(manifest_dict))
+runner.step(10)
+ws = runner.build_world_state()   # worldstate-v1 snapshot: entities, events
+gt = runner.ground_truth()        # pose3d + per-camera 2D bboxes (MuJoCo truth)
+cal = runner.calibrations()       # per-sensor intrinsics/extrinsics blocks
+```
+
+- Entity ids are deterministic: `ent:<uuid5(seed, name)>`.
+- `worldstate-v1` snapshots carry events (`entity_added|entity_removed|collision|goal_reached|env_changed`)
+  with geom-name→entity mapping for contacts.
+- Runtime mutation mid-run: `runner.add_entity(spec)` / `runner.remove_entity(name)`
+  spawn or delete via MuJoCo spec recompile (other bodies keep their state) and
+  emit env-change events.
+
+**MCAP recordings `roboreco-v1`.** `pip install "pyrobosimulator[record]"`, then:
+
+```python
+from src.services.recorder import RoboRecoRecorder
+
+with RoboRecoRecorder("session.mcap", manifest=manifest, calibrations=runner.calibrations()) as rec:
+    rec.record_session()           # provenance-v1 block, first frame
+    for _ in range(100):
+        runner.step()
+        ws = runner.build_world_state()
+        rec.record_world_state(ws, ts_ns)
+        rec.record_events(ws["events"], ts_ns)
+```
+
+Channels: `/roboreco/session` (provenance-v1, once), `/roboreco/world/state`
+(worldstate-v1 per step), `/roboreco/sensors/{name}` (sensors-v1, rgb as
+b64-JPEG), `/roboreco/gt/{robot}` (ground truth), `/events`
+(pyroboreplay.Event-compatible). Every message is JSON-encoded and
+provenance-first; log time is ns, payloads carry `sim_time_s`.
+
+
 ## For AI agents
 
 Canonical facts for automated tooling and coding agents:
@@ -216,6 +270,7 @@ Canonical facts for automated tooling and coding agents:
 | Backend run | `uvicorn src.main:app --reload` |
 | Tests | `pytest backend/tests -q` (suite has known failures) |
 | Physics extra | `cd backend && pip install -e ".[physics]"` |
+| Recording extra | `cd backend && pip install -e ".[record]"` |
 | GPU needed? | **No** for core, tests, or MuJoCo |
 | Working physics | **MuJoCo only** |
 | Isaac Sim / Gazebo | **Stubs** — fail fast |

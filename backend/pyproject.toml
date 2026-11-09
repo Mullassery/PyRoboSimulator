@@ -59,6 +59,7 @@ dependencies = [
     "numpy==1.24.3",
     "scipy==1.11.4",
     "pillow>=10.3.0",
+    "pyyaml>=6.0.1",
 
     # Narrative Engine (NLP -> scenario conversion)
     "anthropic==0.122.0",
