@@ -254,6 +254,19 @@ b64-JPEG), `/roboreco/gt/{robot}` (ground truth), `/events`
 (pyroboreplay.Event-compatible). Every message is JSON-encoded and
 provenance-first; log time is ns, payloads carry `sim_time_s`.
 
+**Session API.** The backend also exposes the pipeline over HTTP (JWT auth;
+scenario agents can do the same over `/api/v1/sessions`):
+
+```bash
+curl -X POST /api/v1/sessions -d '{"manifest_yaml": "<yaml>", "steps": 100}'
+# -> {"id": "sess-...", "status": "running"}      (background headless run)
+curl /api/v1/sessions/sess-...                    # status: running|completed|failed
+curl /api/v1/sessions/sess-.../recording          # roboreco-v1 MCAP file
+curl -N /api/v1/sessions/sess-.../events          # SSE worldstate-v1 frames
+```
+
+Invalid manifests return 400; a session's endpoints 404 for other users.
+
 
 ## For AI agents
 
