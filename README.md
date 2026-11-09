@@ -233,6 +233,12 @@ cal = runner.calibrations()       # per-sensor intrinsics/extrinsics blocks
 - Runtime mutation mid-run: `runner.add_entity(spec)` / `runner.remove_entity(name)`
   spawn or delete via MuJoCo spec recompile (other bodies keep their state) and
   emit env-change events.
+- GPS + thermal generators: `backend.set_geo_origin(lat, lon, alt)` is seeded
+  from the manifest's `geo_origin`; `backend.get_gps_data(robot, cep_m=…)`
+  returns a geodetic fix (+x/east, +y/north) with deterministic CEP noise.
+  `backend.get_thermal_image(robot, camera)` renders a ray-grid apparent-
+  temperature map (f32, °C) against scene entities using the shared material
+  emissivity model (robot 35 °C, human 36.5, vehicle 30, static = ambient).
 
 **MCAP recordings `roboreco-v1`.** `pip install "pyrobosimulator[record]"`, then:
 
