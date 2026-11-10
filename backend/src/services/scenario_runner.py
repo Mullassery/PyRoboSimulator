@@ -327,6 +327,7 @@ class ScenarioRunner:
             blocks.append(
                 {
                     "entity_id": eid,
+                    "name": name,
                     "entity_type": e.entity_type,
                     "pose": {
                         "position": st["position"],

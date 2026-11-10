@@ -67,6 +67,7 @@ def test_world_state_shape_and_deterministic_ids(mujoco_backend_cls):
     assert len(by_name) == 2
     walker = next(e for e in ws["entities"] if e["entity_type"] == "human")
     assert walker["entity_id"].startswith("ent:")
+    assert walker["name"] == "walker_1"  # roboreco-v1 GT channel-name mapping
     assert walker["pose"]["frame"] == "world"
     assert walker["pose"]["quaternion_xyzw"] == [0.0, 0.0, 0.0, 1.0]
     assert walker["collision"]["radius"] == pytest.approx(0.2)
