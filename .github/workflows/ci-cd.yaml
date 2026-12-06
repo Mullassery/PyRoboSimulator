@@ -32,7 +32,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.11'
           cache: 'pip'
 
       - name: Install dependencies
@@ -75,7 +75,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.11'
           cache: 'pip'
 
       - name: Install dependencies
@@ -97,15 +97,18 @@ jobs:
         # is still in the affected range, so the >=3.3.0 float can't pick
         # up a fix. SFTY-20260902-58666: nltk, pulled in transitively by
         # `safety` itself (not a runtime/app dependency); latest release
-        # (3.10.3) is still in the affected range. Everything with a fixed
-        # release is handled by floating the affected pins in pyproject.toml
-        # instead of ignoring it here.
+        # (3.10.3) is still in the affected range. The SFTY-202610* filelock
+        # IDs: `safety` itself pins filelock<4.0, while every fixed release
+        # is 4.2.1+, so no installable fixed version exists in this env.
+        # Everything with a fixed release is handled by floating the affected
+        # pins in pyproject.toml instead of ignoring it here.
         run: >-
           safety check
           --ignore 64396
           --ignore 64459
           --ignore SFTY-20260903-64758
           --ignore SFTY-20260902-58666
+          --ignore SFTY-20261023-16869,SFTY-20261020-18367,SFTY-20261023-24590,SFTY-20261020-34461,SFTY-20261020-13394,SFTY-20261020-91319,SFTY-20261020-81101,SFTY-20261017-72390,SFTY-20261017-54654,SFTY-20261017-57659,SFTY-20261020-25530,SFTY-20261020-11422,SFTY-20261023-10299
 
   # Unit and integration tests - independent of Code Quality/Security so a
   # lint or dependency-audit failure never hides whether the tests actually
@@ -146,7 +149,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.11'
           cache: 'pip'
 
       - name: Install dependencies

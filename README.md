@@ -5,7 +5,7 @@
 [![CI](../PyRoboSimulator/actions/workflows/ci-cd.yaml/badge.svg)](../PyRoboSimulator/actions/workflows/ci-cd.yaml)
 [![PyPI](https://img.shields.io/pypi/v/pyrobosimulator)](https://pypi.org/project/pyrobosimulator/)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![NVIDIA](https://img.shields.io/badge/NVIDIA-optional-76B900?logo=nvidia&logoColor=white)](#nvidia-ecosystem)
 
 > **Why it exists:** testing multi-robot behavior needs thousands of cheap, reproducible runs — not one expensive photo-real scene. PyRoboSimulator gives you a fast multi-agent core, a service API for parallel experiments, and pluggable physics: real MuJoCo today, NVIDIA Isaac Sim as an explicit scaffold, not a fake integration.
@@ -154,7 +154,7 @@ Alpha (Development Status 3), source version **0.12.5**. The Rust core (`World`/
 pip install pyrobosimulator
 ```
 
-This installs only the Rust core (Python 3.10+).
+This installs only the Rust core (Python 3.11+).
 
 The backend service is run from source:
 
@@ -208,7 +208,7 @@ Canonical facts for automated tooling and coding agents:
 | Fact | Value |
 |---|---|
 | Package | `pyrobosimulator` (Rust core only) |
-| Python | `>=3.10` |
+| Python | `>=3.11` |
 | Core entry points | `World`, `Agent`, `AgentType`, `StorageEngine`, `RobotGymEnv` |
 | Service entry points | `backend/src/main.py:app`, `backend/src/services/simulation_engine.py:SimulationEngine` |
 | Core install | `pip install pyrobosimulator` |

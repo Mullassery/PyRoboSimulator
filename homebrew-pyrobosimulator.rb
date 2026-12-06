@@ -5,7 +5,6 @@ class Pyrobosimulator < Formula
   sha256 "5d15a3c824a952ae77ad0c2ff0f8dbc9983403d53f72041d5c39eb9e63cd73d6"
   license "MIT"
 
-  depends_on "python@3.10"
   depends_on "python@3.11"
   depends_on "python@3.12"
 

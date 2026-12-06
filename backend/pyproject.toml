@@ -7,7 +7,7 @@ name = "pyrobosimulator"
 version = "0.10.0"
 description = "AI-native world simulation platform for robots and autonomous systems"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = {text = "Apache-2.0"}
 authors = [{name = "PyRoboSimulator Team"}]
 
@@ -17,7 +17,10 @@ dependencies = [
     # known CVE that `safety check` flags; no upper bound needed since
     # nothing else in this list constrains fastapi's own major version.
     "fastapi>=0.115.0",
-    "uvicorn[standard]==0.24.0",
+    # Floated off ==0.24.0: that release only speaks the removed
+    # websockets.legacy API. websockets >=14 (needed for SFTY-20261030-22035)
+    # requires a uvicorn new enough to use the websockets.asyncio API.
+    "uvicorn[standard]>=0.55.0",
     "pydantic>=2.6.0,<3.0.0",
     "pydantic-settings==2.1.0",
 
@@ -31,12 +34,16 @@ dependencies = [
     "redis==5.0.1",
 
     # WebSocket & Real-time
-    "websockets==12.0",
+    # Floated (was ==12.0) for SFTY-20261030-22035 (fixed in 17.4).
+    "websockets>=17.4",
     "msgpack>=1.0.8",
 
     # Validation & Serialization
     "python-multipart>=0.0.18",
     "email-validator==2.3.0",
+    # email-validator's transitive dnspython resolved below the SFTY-20261104
+    # fix floor; float it explicitly.
+    "dnspython>=2.9.2",
 
     # Authentication
     # Floated (was ==3.3.0) -- pinned version has a known DoS CVE
@@ -58,7 +65,8 @@ dependencies = [
     # Utilities
     "numpy==1.24.3",
     "scipy==1.11.4",
-    "pillow>=10.3.0",
+    # Floated for the Oct-2026 Pillow advisory batch (fixed in 13.0.0).
+    "pillow>=13.0.0",
 
     # Narrative Engine (NLP -> scenario conversion)
     "anthropic==0.122.0",
@@ -81,7 +89,7 @@ dev = [
     # `pytest<8` ceiling existed only to accommodate it. pytest-asyncio>=1.0
     # supports pytest 9, so the whole test toolchain moves forward together
     # (cov/benchmark/mock floors bumped to versions that also declare pytest
-    # 8/9 support). Verified: full async + sync suite passes on 3.10.
+    # 8/9 support). Verified: full async + sync suite passes on 3.11.
     "pytest>=9.0.3,<10",
     "pytest-asyncio>=1.0",
     "pytest-cov>=7.0.0",
@@ -105,6 +113,11 @@ dev = [
 
     # Pre-commit
     "pre-commit==3.5.0",
+    # The dev toolchain pulls platformdirs transitively; float the floor to
+    # the SFTY-20261028 fix (4.14.0). filelock is intentionally not floated:
+    # `safety` itself pins filelock<4.0, while the fix is 4.2.1+, so no
+    # installable fixed release exists (ignored in the CI safety step).
+    "platformdirs>=4.14.0",
 
     # Documentation
     "mkdocs~=1.6",
@@ -128,7 +141,7 @@ dashboard = [
 
 [tool.black]
 line-length = 100
-target-version = ['py310']
+target-version = ['py311']
 exclude = '''
     /(
         \.git
@@ -144,7 +157,7 @@ line_length = 100
 include_trailing_comma = true
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 strict = true
 warn_unused_ignores = true
 disallow_untyped_defs = true

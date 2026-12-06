@@ -2,7 +2,7 @@
 # Production-optimized with minimal image size
 
 # Stage 1: Builder
-FROM python:3.10-slim as builder
+FROM python:3.11-slim as builder
 
 WORKDIR /build
 
@@ -19,7 +19,7 @@ COPY pyproject.toml .
 RUN pip wheel --no-cache-dir --no-deps --wheel-dir /build/wheels -e .
 
 # Stage 2: Runtime
-FROM python:3.10-slim
+FROM python:3.11-slim
 
 WORKDIR /app
 
