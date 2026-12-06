@@ -19,7 +19,7 @@ data or pretends physics completed.
 """
 
 import logging
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.integrations.isaac_sim_runtime import IsaacSimRuntime, IsaacSimRuntimeUnavailable
 from src.simulators.backend_interface import (
@@ -40,6 +40,7 @@ from src.simulators.backend_interface import (
 # Optional SimReady/USD support
 try:
     from pxr import Usd, UsdGeom, UsdPhysics
+
     USD_AVAILABLE = True
 except ImportError:
     USD_AVAILABLE = False
@@ -180,27 +181,36 @@ class IsaacSimBackend(SimulatorBackend):
         """
         logger.info(f"Spawning robot: {robot_config.name} ({robot_config.robot_type.value})")
 
-        model_path = getattr(robot_config, 'model_path', None) or getattr(robot_config, 'urdf_path', None)
-        
+        model_path = getattr(robot_config, "model_path", None) or getattr(
+            robot_config, "urdf_path", None
+        )
+
         # Check if it's a USD/SimReady asset
-        if model_path and model_path.lower().endswith(('.usd', '.usda', '.usdc', '.usdz')) and USD_AVAILABLE:
+        if (
+            model_path
+            and model_path.lower().endswith((".usd", ".usda", ".usdc", ".usdz"))
+            and USD_AVAILABLE
+        ):
             try:
                 stage = Usd.Stage.Open(model_path)
                 if stage:
                     # Extract SimReady metadata if present
                     simready_profile = None
-                    root_prim = stage.GetPseudoRoot()
                     for prim in stage.Traverse():
-                        if prim.HasCustomDataKey('simready:profile'):
-                            simready_profile = prim.GetCustomDataByKey('simready:profile')
+                        if prim.HasCustomDataKey("simready:profile"):
+                            simready_profile = prim.GetCustomDataByKey("simready:profile")
                             break
-                        elif prim.HasCustomDataKey('profile') and isinstance(prim.GetCustomDataByKey('profile'), str):
-                            profile_val = prim.GetCustomDataByKey('profile')
-                            if 'robot' in profile_val.lower() or 'simready' in profile_val.lower():
+                        elif prim.HasCustomDataKey("profile") and isinstance(
+                            prim.GetCustomDataByKey("profile"), str
+                        ):
+                            profile_val = prim.GetCustomDataByKey("profile")
+                            if "robot" in profile_val.lower() or "simready" in profile_val.lower():
                                 simready_profile = profile_val
                                 break
-                    
-                    logger.info(f"Loaded USD/SimReady asset: {model_path} (profile: {simready_profile})")
+
+                    logger.info(
+                        f"Loaded USD/SimReady asset: {model_path} (profile: {simready_profile})"
+                    )
                     self._robots[robot_config.name] = {
                         "config": robot_config,
                         "prim_path": f"/World/{robot_config.name}",
@@ -211,7 +221,7 @@ class IsaacSimBackend(SimulatorBackend):
                     return robot_config.name
             except Exception as e:
                 logger.warning(f"Failed to load USD asset {model_path}: {e}")
-        
+
         # In real implementation:
         # from pxr import UsdPhysics
         # prim = stage.GetPrimAtPath(f"/World/{robot_config.name}")

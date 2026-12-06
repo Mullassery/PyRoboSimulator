@@ -10,11 +10,10 @@ import logging
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from src.integrations.gazebo_runtime import GazeboRuntime, GazeboRuntimeUnavailable
+from src.integrations.gazebo_runtime import GazeboRuntime
 from src.simulators.backend_interface import (
     ContactInfo,
     ObjectState,
-    PhysicsEngineType,
     RobotConfig,
     RobotState,
     SensorConfig,

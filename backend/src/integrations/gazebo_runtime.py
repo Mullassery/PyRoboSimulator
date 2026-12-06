@@ -96,10 +96,14 @@ class GazeboRuntime:
             reason = "rclpy detected but Gazebo/ros_gz bridge not found. Install ros_gz packages."
             available = False
         elif has_gz:
-            reason = "Gazebo transport detected but ROS 2 not found. ROS 2 integration requires rclpy."
+            reason = (
+                "Gazebo transport detected but ROS 2 not found. ROS 2 integration requires rclpy."
+            )
             available = False
         else:
-            reason = "No ROS 2 or Gazebo runtime found. Requires ROS 2 + Gazebo/ros_gz installation."
+            reason = (
+                "No ROS 2 or Gazebo runtime found. Requires ROS 2 + Gazebo/ros_gz installation."
+            )
             available = False
 
         return GazeboRuntimeStatus(
@@ -115,9 +119,7 @@ class GazeboRuntime:
     def ensure_available(self) -> None:
         status = self.inspect()
         if not status.available:
-            raise GazeboRuntimeUnavailable(
-                f"{status.reason} See {ROS2_DOCS} and {GAZEBO_DOCS}."
-            )
+            raise GazeboRuntimeUnavailable(f"{status.reason} See {ROS2_DOCS} and {GAZEBO_DOCS}.")
 
     def initialize(self, **kwargs: Any) -> Any:
         if self._initialized:
@@ -153,7 +155,9 @@ class GazeboRuntime:
                 logger.info("Gazebo backend initialized via Gazebo transport")
                 return self._gz_node
             except Exception as exc:
-                raise GazeboRuntimeUnavailable(f"Failed to initialize Gazebo transport: {exc}") from exc
+                raise GazeboRuntimeUnavailable(
+                    f"Failed to initialize Gazebo transport: {exc}"
+                ) from exc
 
         raise GazeboRuntimeUnavailable("No supported Gazebo runtime available")
 
@@ -164,6 +168,7 @@ class GazeboRuntime:
         if self._node is not None:
             try:
                 import rclpy
+
                 rclpy.spin_once(self._node, timeout_sec=0.001)
             except Exception:
                 pass
@@ -181,6 +186,7 @@ class GazeboRuntime:
                 pass
         try:
             import rclpy
+
             if rclpy.ok():
                 rclpy.shutdown()
         except Exception:

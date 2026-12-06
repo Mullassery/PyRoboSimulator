@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.integrations.isaac_sim_runtime import IsaacSimRuntime, IsaacSimRuntimeUnavailable
+from src.integrations.isaac_sim_runtime import IsaacSimRuntime
 from src.simulators.backend_interface import (
     PhysicsEngineType,
     RenderingBackend,

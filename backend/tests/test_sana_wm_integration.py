@@ -7,6 +7,7 @@ error handling.
 """
 
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -15,7 +16,6 @@ import pytest
 from src.integrations.sana_wm import (
     SanaWMConfig,
     SanaWMGenerationError,
-    SanaWMManifest,
     SanaWMProvider,
     SanaWMUnavailable,
     prompt_from_scenario,
@@ -45,6 +45,11 @@ class FakeScript:
                 "g.add_argument('--action')\n"
                 "p.add_argument('--model_id')\n"
                 "p.add_argument('--intrinsics')\n"
+                "p.add_argument('--num_frames')\n"
+                "p.add_argument('--fps')\n"
+                "p.add_argument('--step')\n"
+                "p.add_argument('--cfg_scale')\n"
+                "p.add_argument('--seed')\n"
                 "args=p.parse_args()\n"
                 "out=Path(args.output_dir)/f'{args.name}_generated.mp4'\n"
                 "out.write_bytes(b'fake-mp4')\n"
@@ -106,7 +111,7 @@ def test_prompt_from_scenario(tmp_path):
 
 def test_build_command_requires_exactly_one_of_camera_or_action(tmp_path):
     root = tmp_path / "sana"
-    fake = FakeScript(root)
+    FakeScript(root)
     config = SanaWMConfig(
         sana_root=root,
         python_executable="python3",
@@ -121,12 +126,14 @@ def test_build_command_requires_exactly_one_of_camera_or_action(tmp_path):
     with pytest.raises(ValueError):
         provider.build_command(image=image, prompt=prompt, output_name="out")
     with pytest.raises(ValueError):
-        provider.build_command(image=image, prompt=prompt, output_name="out", camera=tmp_path / "c.npy", action="w")
+        provider.build_command(
+            image=image, prompt=prompt, output_name="out", camera=tmp_path / "c.npy", action="w"
+        )
 
 
 def test_build_command_validates_camera_shape(tmp_path):
     root = tmp_path / "sana"
-    fake = FakeScript(root)
+    FakeScript(root)
     config = SanaWMConfig(
         sana_root=root,
         python_executable="python3",
@@ -144,12 +151,16 @@ def test_build_command_validates_camera_shape(tmp_path):
         provider.build_command(image=image, prompt=prompt, output_name="out", camera=bad)
 
 
+@pytest.mark.skipif(
+    sys.version_info < (3, 11),
+    reason="SANA-WM requires Python >= 3.11",
+)
 def test_generate_success_creates_manifest(tmp_path):
     root = tmp_path / "sana"
-    fake = FakeScript(root)
+    FakeScript(root)
     config = SanaWMConfig(
         sana_root=root,
-        python_executable="python3",
+        python_executable=sys.executable,
         output_dir=tmp_path / "out",
         verify_gpu=False,
         num_frames=17,
@@ -175,12 +186,16 @@ def test_generate_success_creates_manifest(tmp_path):
     assert manifest["licenses"]["code"] == "Apache-2.0 (NVlabs/Sana)"
 
 
+@pytest.mark.skipif(
+    sys.version_info < (3, 11),
+    reason="SANA-WM requires Python >= 3.11",
+)
 def test_generate_for_scenario_uses_prompt_text(tmp_path):
     root = tmp_path / "sana"
-    fake = FakeScript(root)
+    FakeScript(root)
     config = SanaWMConfig(
         sana_root=root,
-        python_executable="python3",
+        python_executable=sys.executable,
         output_dir=tmp_path / "out",
         verify_gpu=False,
     )
@@ -214,12 +229,16 @@ def test_generate_for_scenario_uses_prompt_text(tmp_path):
     assert "urban_road" in prompt_files[0].read_text()
 
 
+@pytest.mark.skipif(
+    sys.version_info < (3, 11),
+    reason="SANA-WM requires Python >= 3.11",
+)
 def test_generate_failure_writes_manifest_and_raises(tmp_path):
     root = tmp_path / "sana"
-    fake = FakeScript(root, behavior="fail")
+    FakeScript(root, behavior="fail")
     config = SanaWMConfig(
         sana_root=root,
-        python_executable="python3",
+        python_executable=sys.executable,
         output_dir=tmp_path / "out",
         verify_gpu=False,
     )
@@ -239,10 +258,14 @@ def test_generate_failure_writes_manifest_and_raises(tmp_path):
 
 
 def test_inspect_missing_returns_unavailable(tmp_path):
-    config = SanaWMConfig(sana_root=tmp_path / "missing", python_executable="python3", verify_gpu=False)
+    config = SanaWMConfig(
+        sana_root=tmp_path / "missing", python_executable="python3", verify_gpu=False
+    )
     provider = SanaWMProvider(config)
     status = provider.inspect()
     assert status.available is False
     assert "not found" in status.reason.lower() or "unavailable" in status.reason.lower()
     with pytest.raises(SanaWMUnavailable):
-        provider.build_command(image=tmp_path / "i", prompt=tmp_path / "p", output_name="x", action="w")
+        provider.build_command(
+            image=tmp_path / "i", prompt=tmp_path / "p", output_name="x", action="w"
+        )
