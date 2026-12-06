@@ -51,7 +51,7 @@ We accept pull requests for:
 ## Development Setup
 
 ### Prerequisites
-- Python 3.10 or higher
+- Python 3.11 or higher
 - pip or uv
 - PostgreSQL 12+ (for database tests)
 - Redis (for caching tests)
@@ -94,7 +94,7 @@ uvicorn backend.src.main:app --reload
 
 ### Style Guide
 
-- **Python version**: 3.10+
+- **Python version**: 3.11+
 - **Code formatter**: Black (line length 100)
 - **Import sorting**: isort
 - **Linting**: flake8

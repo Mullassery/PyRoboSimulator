@@ -6,7 +6,7 @@ AI-native world simulation platform for robots and autonomous systems.
 
 ### Prerequisites
 
-- Python 3.10+
+- Python 3.11+
 - PostgreSQL 14+
 - Redis 6.0+
 
@@ -17,7 +17,7 @@ AI-native world simulation platform for robots and autonomous systems.
 cd backend
 
 # 2. Create virtual environment
-python3.10 -m venv venv
+python3.11 -m venv venv
 source venv/bin/activate  # On Windows: venv\Scripts\activate
 
 # 3. Install dependencies
