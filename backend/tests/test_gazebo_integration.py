@@ -1,5 +1,7 @@
 """Contract tests for Gazebo runtime and backend integration."""
 
+import importlib.util
+
 import pytest
 
 from src.integrations.gazebo_runtime import GazeboRuntime
@@ -33,6 +35,10 @@ def test_gazebo_runtime_inspect_no_ros():
     assert status.available is False
 
 
+@pytest.mark.skipif(
+    importlib.util.find_spec("rclpy") is None,
+    reason="Gazebo backend requires a ROS 2 installation (rclpy)",
+)
 def test_gazebo_backend_with_fake_runtime_initializes():
     runtime = FakeGazeboRuntime()
     backend = GazeboBackend(runtime=runtime)

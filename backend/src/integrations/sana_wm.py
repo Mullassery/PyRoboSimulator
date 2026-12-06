@@ -247,7 +247,9 @@ class SanaWMProvider:
         cwd = Path.cwd()
         candidates.extend([cwd, *cwd.parents])
         home = Path.home()
-        candidates.extend([home / "Sana", home / "sana", Path("/opt/Sana"), Path("/workspace/Sana")])
+        candidates.extend(
+            [home / "Sana", home / "sana", Path("/opt/Sana"), Path("/workspace/Sana")]
+        )
         seen = set()
         unique = []
         for candidate in candidates:
@@ -359,9 +361,7 @@ class SanaWMProvider:
 
         script = self._resolve_script()
         if script is None:
-            raise SanaWMUnavailable(
-                "SANA-WM script not found; set SANA_WM_ROOT or SANA_WM_SCRIPT"
-            )
+            raise SanaWMUnavailable("SANA-WM script not found; set SANA_WM_ROOT or SANA_WM_SCRIPT")
         if not script.is_file():
             raise SanaWMUnavailable(f"SANA-WM script does not exist: {script}")
 
@@ -610,9 +610,7 @@ class SanaWMProvider:
         except (OSError, ValueError) as exc:
             raise ValueError(f"SANA-WM camera must be a .npy file: {path}") from exc
         if array.ndim != 3 or array.shape[1:] != (4, 4) or array.shape[0] < 1:
-            raise ValueError(
-                f"SANA-WM camera must have shape (F, 4, 4); got {tuple(array.shape)}"
-            )
+            raise ValueError(f"SANA-WM camera must have shape (F, 4, 4); got {tuple(array.shape)}")
 
     @staticmethod
     def _validate_intrinsics(path: Path) -> None:
@@ -785,10 +783,7 @@ def prompt_from_scenario(scenario: Any) -> str:
     parts = [
         f"A first-person robot camera view in a {environment} located in {region}.",
         f"Time of day: {time_of_day}; season: {season}; weather: {weather}.",
-        (
-            f"Human density is {human_density:.0%} and vehicle density is "
-            f"{vehicle_density:.0%}."
-        ),
+        (f"Human density is {human_density:.0%} and vehicle density is " f"{vehicle_density:.0%}."),
         f"Scenario class: {class_name}; difficulty: {difficulty:.2f}.",
     ]
     for label, attr in (
