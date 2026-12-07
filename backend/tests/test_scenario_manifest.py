@@ -21,16 +21,14 @@ def _minimal_dict() -> dict:
             {
                 "name": "robot_1",
                 "entity_type": "robot",
-                "spawn": {"position": [10.0, 5.0, 0.0],
-                          "quaternion_xyzw": [0.0, 0.0, 0.0, 1.0]},
+                "spawn": {"position": [10.0, 5.0, 0.0], "quaternion_xyzw": [0.0, 0.0, 0.0, 1.0]},
                 "collision": {"kind": "sphere", "radius": 0.3},
                 "visual": {"kind": "color", "color_rgba": [0.2, 0.4, 0.8, 1.0]},
             },
             {
                 "name": "pothole_a",
                 "entity_type": "static",
-                "spawn": {"position": [12.0, 5.0, 0.0],
-                          "quaternion_xyzw": [0.0, 0.0, 0.0, 1.0]},
+                "spawn": {"position": [12.0, 5.0, 0.0], "quaternion_xyzw": [0.0, 0.0, 0.0, 1.0]},
                 "collision": {"kind": "box", "box": [0.4, 0.4, 0.1]},
                 "visual": {"kind": "color", "color_rgba": [0.1, 0.1, 0.1, 1.0]},
             },
@@ -94,9 +92,12 @@ def test_manifest_hash_stable_and_sensitive():
     d["seed"] = 43
     assert a.canonical_hash() != ScenarioManifest.model_validate(d).canonical_hash()
     # hash is sha256 over sorted-key canonical json
-    assert a.canonical_hash() == hashlib.sha256(
-        json.dumps(a.to_dict(), sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    assert (
+        a.canonical_hash()
+        == hashlib.sha256(
+            json.dumps(a.to_dict(), sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+    )
 
 
 def test_json_schema_mirror_is_current():

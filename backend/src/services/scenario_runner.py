@@ -89,13 +89,9 @@ class ScenarioRunner:
     # ---------------- construction ----------------
 
     @classmethod
-    def from_manifest(
-        cls, manifest: ScenarioManifest, mujoco_backend_cls=None
-    ) -> "ScenarioRunner":
+    def from_manifest(cls, manifest: ScenarioManifest, mujoco_backend_cls=None) -> "ScenarioRunner":
         if mujoco_backend_cls is None:
-            from src.simulators.mujoco_backend import (
-                MuJoCoBackend as mujoco_backend_cls,
-            )
+            from src.simulators.mujoco_backend import MuJoCoBackend as mujoco_backend_cls
 
         backend = mujoco_backend_cls(seed=manifest.seed)
         runner = cls(manifest, backend)
@@ -166,8 +162,13 @@ class ScenarioRunner:
         if role is EntityRole.ROBOT:
             self._attach_manifest_sensors(entity.name, entity)
         self._pending_events.append(
-            {"kind": "entity_added", "entity_ids": [eid], "ts_sim_s": 0.0,
-             "seq": self._seq, "data": {}}
+            {
+                "kind": "entity_added",
+                "entity_ids": [eid],
+                "ts_sim_s": 0.0,
+                "seq": self._seq,
+                "data": {},
+            }
         )
 
     # ---------------- sensors: attach / calibration ----------------
@@ -412,9 +413,7 @@ class ScenarioRunner:
             if name in self._reached:
                 continue
             pos = self._entity_cache[name]["position"]
-            d = (pos[0] - e.goal[0]) ** 2 + (pos[1] - e.goal[1]) ** 2 + (
-                pos[2] - e.goal[2]
-            ) ** 2
+            d = (pos[0] - e.goal[0]) ** 2 + (pos[1] - e.goal[1]) ** 2 + (pos[2] - e.goal[2]) ** 2
             if d <= _GOAL_EPS_M**2:
                 self._reached.add(name)
                 out.append(
@@ -455,9 +454,7 @@ class ScenarioRunner:
                 bid = int(model.geom_bodyid[gid])
                 gname = _mj.mj_id2name(model, _mj.mjtObj.mjOBJ_GEOM, gid)
                 bname = _mj.mj_id2name(model, _mj.mjtObj.mjOBJ_BODY, bid)
-                eid = body_to_entity.get(bname) or (
-                    body_to_entity.get(gname) if gname else None
-                )
+                eid = body_to_entity.get(bname) or (body_to_entity.get(gname) if gname else None)
                 if eid and gname:
                     out[gname] = eid
         return out
@@ -546,9 +543,13 @@ class ScenarioRunner:
 
     # ---------------- recording (roboreco-v1) ----------------
 
-    def record_step(self, recorder, ts_ns: int | None = None,
-                    world_state: dict[str, Any] | None = None,
-                    sensors: bool = True) -> dict[str, Any]:
+    def record_step(
+        self,
+        recorder,
+        ts_ns: int | None = None,
+        world_state: dict[str, Any] | None = None,
+        sensors: bool = True,
+    ) -> dict[str, Any]:
         """Write one step's full roboreco-v1 channel set.
 
         World state + events every step, ground truth per entity every step,
@@ -643,18 +644,14 @@ class ScenarioRunner:
                     corners.append((sx * he[0], sy * he[1], sz * he[2]))
         for corner in corners:
             pw = [
-                pos[k] + Re[i][0] * corner[0] + Re[i][1] * corner[1]
-                + Re[i][2] * corner[2]
+                pos[k] + Re[i][0] * corner[0] + Re[i][1] * corner[1] + Re[i][2] * corner[2]
                 for i, k in enumerate((0, 1, 2))
             ]
             d = [pw[k] - cam_pos[k] for k in range(3)]
             pl = [
-                world_Rcam[0][0] * d[0] + world_Rcam[1][0] * d[1]
-                + world_Rcam[2][0] * d[2],
-                world_Rcam[0][1] * d[0] + world_Rcam[1][1] * d[1]
-                + world_Rcam[2][1] * d[2],
-                world_Rcam[0][2] * d[0] + world_Rcam[1][2] * d[1]
-                + world_Rcam[2][2] * d[2],
+                world_Rcam[0][0] * d[0] + world_Rcam[1][0] * d[1] + world_Rcam[2][0] * d[2],
+                world_Rcam[0][1] * d[0] + world_Rcam[1][1] * d[1] + world_Rcam[2][1] * d[2],
+                world_Rcam[0][2] * d[0] + world_Rcam[1][2] * d[1] + world_Rcam[2][2] * d[2],
             ]
             lz = -pl[2]
             if lz <= 0:
@@ -695,7 +692,11 @@ class ScenarioRunner:
                     bbox[key] = None
                     continue
                 proj = self._project_bbox(
-                    R, cam_pos, pose, half, self._calibrations[self.sensor_key(robot_name, spec.sensor_id)]["intrinsics"]
+                    R,
+                    cam_pos,
+                    pose,
+                    half,
+                    self._calibrations[self.sensor_key(robot_name, spec.sensor_id)]["intrinsics"],
                 )
                 if proj is None:
                     bbox[key] = None
@@ -706,7 +707,10 @@ class ScenarioRunner:
                     bbox[key] = None
                     continue
                 bbox[key] = [
-                    float(min(us)), float(min(vs)), float(max(us)), float(max(vs)),
+                    float(min(us)),
+                    float(min(vs)),
+                    float(max(us)),
+                    float(max(vs)),
                 ]
             out[eid] = {
                 "position3d": list(pose["position"]),

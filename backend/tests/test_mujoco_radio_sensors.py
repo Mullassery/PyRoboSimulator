@@ -140,6 +140,7 @@ def test_gps_noise_bounded_by_cep():
 
 # ---------------- thermal ----------------
 
+
 def test_thermal_render_hot_items_and_background(backend):
     runner = _build(_manifest(sensor_type="thermal", sensor_id="thermal_cam"))
     runner._backend.enable_rendering() if hasattr(runner._backend, "enable_rendering") else None

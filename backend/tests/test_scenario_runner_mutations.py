@@ -1,13 +1,8 @@
 """Task 2.6: runtime mutation — add_entity/remove_entity with env-change events."""
 
-
 import pytest
 
-from src.models.manifest import (
-    SCHEMA_VERSION,
-    EntitySpec,
-    ScenarioManifest,
-)
+from src.models.manifest import SCHEMA_VERSION, EntitySpec, ScenarioManifest
 from src.services.scenario_runner import ScenarioRunner
 from src.simulators.mujoco_backend import MuJoCoBackend
 
@@ -93,9 +88,7 @@ def test_added_obstacle_collides_with_agent(runner):
     collision_events = [e for e in ws["events"] if e["kind"] == "collision"]
     assert collision_events, "hinted overlap must produce a contact"
     hazard_eid = runner.entity_ids["hazard"]
-    pairs = {
-        tuple(e["entity_ids"]) for e in collision_events
-    }
+    pairs = {tuple(e["entity_ids"]) for e in collision_events}
     assert any(hazard_eid in p for p in pairs)
 
 

@@ -33,6 +33,10 @@ from mcap.writer import Writer
 
 from src.models.manifest import ScenarioManifest
 
+# Package version stamped into provenance-v1 ``producer.version``; kept equal
+# to the root pyproject version by tests/test_recording_handoff.py.
+PRODUCER_VERSION = "0.13.0"
+
 _SAMPLE_JPEG = {
     "data": "",
     "width": 0,
@@ -64,7 +68,11 @@ def provenance_v1(manifest: ScenarioManifest) -> Dict[str, Any]:
         "world_id": manifest.world_id,
         "seed": manifest.seed,
         "data_origin": "simulation",
-        "producer": {"repo": "pyrobosimulator", "version": "0.12.6", "git_commit": _git_commit()},
+        "producer": {
+            "repo": "pyrobosimulator",
+            "version": PRODUCER_VERSION,
+            "git_commit": _git_commit(),
+        },
         "sim_config": {
             "timestep_s": manifest.timestep_s,
             "physics": f"mujoco-{mujoco.__version__}",
@@ -94,7 +102,9 @@ class RoboRecoRecorder:
         anchor = manifest.start_epoch_ns() if hasattr(manifest, "start_epoch_ns") else None
         self.clock = {
             "epoch_anchor_ns": int(anchor) if anchor is not None else time.time_ns(),
-            "source": "manifest.start_time_utc" if anchor is not None else "wall_clock_at_record_start",
+            "source": (
+                "manifest.start_time_utc" if anchor is not None else "wall_clock_at_record_start"
+            ),
             "log_time": "epoch_anchor_ns + sim_time_s * 1e9",
         }
         self._writer = Writer(open(self._path, "wb"))
@@ -202,7 +212,9 @@ class RoboRecoRecorder:
             ts_ns,
         )
 
-    def record_sensor(self, name: str, sensor_data, ts_ns: Optional[int] = None, robot_id: Optional[str] = None) -> None:
+    def record_sensor(
+        self, name: str, sensor_data, ts_ns: Optional[int] = None, robot_id: Optional[str] = None
+    ) -> None:
         st = getattr(sensor_data.sensor_type, "value", sensor_data.sensor_type)
         sensor_type = str(getattr(st, "value", st)).lower().replace("_camera", "")
         raw = sensor_data.raw_data if isinstance(sensor_data.raw_data, dict) else {}
@@ -249,7 +261,9 @@ class RoboRecoRecorder:
             "frame_id": cal["frame_id"] if cal else name,
         }
 
-    def record_gt(self, robot_name: str, gt_block: Dict[str, Any], ts_ns: Optional[int] = None) -> None:
+    def record_gt(
+        self, robot_name: str, gt_block: Dict[str, Any], ts_ns: Optional[int] = None
+    ) -> None:
         self._record(
             f"/roboreco/gt/{robot_name}",
             "gt",

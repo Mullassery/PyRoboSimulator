@@ -20,8 +20,10 @@ def _manifest(actor_type: str = "vehicle", dynamic: bool = True) -> ScenarioMani
                 {
                     "name": "pothole_a",
                     "entity_type": "static",
-                    "spawn": {"position": [12.0, 5.0, 0.1],
-                              "quaternion_xyzw": [0.0, 0.0, 0.0, 1.0]},
+                    "spawn": {
+                        "position": [12.0, 5.0, 0.1],
+                        "quaternion_xyzw": [0.0, 0.0, 0.0, 1.0],
+                    },
                     "collision": {"kind": "box", "box": [0.4, 0.4, 0.2]},
                     "visual": {"kind": "color", "color_rgba": [0.1, 0.1, 0.1, 1.0]},
                 },

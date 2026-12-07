@@ -83,9 +83,7 @@ def test_step_advances_sim_time_and_sequence(mujoco_backend_cls):
     assert second["seq"] > first["seq"]
     assert second["sim_time_s"] == pytest.approx(0.002, abs=1e-9)
     # gravity acts: dynamic human should have sunk below spawn z over a step
-    human = next(
-        e for e in second["entities"] if e["entity_type"] == "human"
-    )
+    human = next(e for e in second["entities"] if e["entity_type"] == "human")
     assert human["pose"]["position"][2] < 0.25
 
 
@@ -102,10 +100,7 @@ def test_collision_event_between_entities(mujoco_backend_cls):
     m = _manifest(extra_entities=overlapped)
     r = _build(m, mujoco_backend_cls)
     r.step()
-    kinds = {(ev["kind"]) for ev in r.build_world_state()["events"]}
-    collisions = [
-        ev for ev in r.build_world_state()["events"] if ev["kind"] == "collision"
-    ]
+    collisions = [ev for ev in r.build_world_state()["events"] if ev["kind"] == "collision"]
     assert collisions, "expected at least one collision event"
     assert all(len(ev["entity_ids"]) == 2 for ev in collisions)
 

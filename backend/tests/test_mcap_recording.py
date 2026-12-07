@@ -77,6 +77,7 @@ def _runner(manifest, backend_cls):
         SimulatorConfig,
         SimulatorType,
     )
+
     backend = backend_cls(seed=manifest.seed)
     runner = ScenarioRunner(manifest, backend)
     backend.initialize(
@@ -156,9 +157,7 @@ def test_roboreco_profile_channel_set_and_shapes(tmp_path, backend_cls):
     # three world states, seq 0..2
     ws_records = [rec for rec in records if rec["topic"] == "/roboreco/world/state"]
     assert [rec["data"]["data"]["seq"] for rec in ws_records] == [0, 1, 2]
-    assert all(
-        rec["data"]["data"]["schema_version"] == "worldstate-v1" for rec in ws_records
-    )
+    assert all(rec["data"]["data"]["schema_version"] == "worldstate-v1" for rec in ws_records)
 
     # worldstate entities keyed by deterministic entity ids
     for rec in ws_records:
@@ -228,9 +227,7 @@ def test_sensor_records_round_trip(tmp_path, backend_cls):
         rec.record_sensor("robot_1/rgb_front", sensor, ts)
 
     (sensor_rec,) = [
-        rec
-        for rec in _records(rec_path)
-        if rec["topic"] == "/roboreco/sensors/robot_1/rgb_front"
+        rec for rec in _records(rec_path) if rec["topic"] == "/roboreco/sensors/robot_1/rgb_front"
     ]
     payload = sensor_rec["data"]
     assert payload["sensor_id"] == "robot_1_rgb_front"
@@ -257,7 +254,9 @@ def test_gt_records_carry_ground_truth(tmp_path, backend_cls):
         for name in r.entity_ids:
             rec.record_gt(name, gt[r.entity_ids[name]], ts)
 
-    gt_recs = [rec["data"] for rec in _records(rec_path) if rec["topic"].startswith("/roboreco/gt/")]
+    gt_recs = [
+        rec["data"] for rec in _records(rec_path) if rec["topic"].startswith("/roboreco/gt/")
+    ]
     assert len(gt_recs) == 2
     for gr in gt_recs:
         assert "position3d" in gr["data"]

@@ -85,6 +85,8 @@ def test_record_step_channels_rates_and_session_stamp(mujoco_backend_cls, tmp_pa
     assert topics.count("/roboreco/world/state") == steps
     for name in ("robot_1", "robot_2", "target_box"):
         assert topics.count(f"/roboreco/gt/{name}") == steps
+    if not any(t.startswith("/roboreco/sensors/") for t in topics):
+        pytest.skip("MuJoCo rendering needs an OpenGL/EGL/OSMesa context")
     for robot in ("robot_1", "robot_2"):
         sensor = [p for t, _, p in msgs if t == f"/roboreco/sensors/{robot}/rgb_front"]
         assert 2 <= len(sensor) <= 4, len(sensor)
@@ -140,13 +142,20 @@ def test_fixed_anchor_gives_byte_identical_recordings(mujoco_backend_cls, tmp_pa
     m = _with_start("2026-01-01T00:00:00Z")
     _record(m, tmp_path / "1.mcap")
     _record(m, tmp_path / "2.mcap")
-    strip = lambda p: [(t, ts, {k: v for k, v in e.items() if k != "provenance"}) for t, ts, e in _read(p)]
+
+    def strip(p):
+        return [(t, ts, {k: v for k, v in e.items() if k != "provenance"}) for t, ts, e in _read(p)]
+
     assert strip(tmp_path / "1.mcap") == strip(tmp_path / "2.mcap")
 
 
 def test_start_time_does_not_change_manifest_hash():
-    assert _with_start("2026-01-01T00:00:00Z").canonical_hash() == _with_start(None).canonical_hash()
-    assert _with_start("2026-06-01T00:00:00Z").canonical_hash() == _with_start(None).canonical_hash()
+    assert (
+        _with_start("2026-01-01T00:00:00Z").canonical_hash() == _with_start(None).canonical_hash()
+    )
+    assert (
+        _with_start("2026-06-01T00:00:00Z").canonical_hash() == _with_start(None).canonical_hash()
+    )
 
 
 def test_start_time_needs_timezone():
@@ -154,3 +163,15 @@ def test_start_time_needs_timezone():
 
     with pytest.raises(pydantic.ValidationError):
         _with_start("2026-01-01T00:00:00")
+
+
+def test_producer_version_matches_package_version():
+    """provenance-v1 producer.version must track the released package version."""
+    import re
+    from pathlib import Path
+
+    from src.services.recorder import PRODUCER_VERSION
+
+    root = Path(__file__).resolve().parents[2]
+    pyproject = (root / "pyproject.toml").read_text()
+    assert PRODUCER_VERSION == re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1)

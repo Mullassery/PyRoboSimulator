@@ -1088,7 +1088,7 @@ dependencies = [
 
 [[package]]
 name = "pyrobosimulator"
-version = "0.12.6"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1102,7 +1102,7 @@ dependencies = [
 
 [[package]]
 name = "pyrobosimulator-core"
-version = "0.12.6"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "bevy_ecs",

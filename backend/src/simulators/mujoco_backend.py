@@ -33,12 +33,13 @@ the backend without MuJoCo installed raises a clear `ImportError`.
 import logging
 import math
 import os
-from types import MappingProxyType
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from src.sensors.noise_models import ThermalEmissivityModel
 from src.simulators.backend_interface import (
     ContactInfo,
     ObjectState,
@@ -53,7 +54,6 @@ from src.simulators.backend_interface import (
     SimulatorType,
     WorldConfig,
 )
-from src.sensors.noise_models import ThermalEmissivityModel
 from src.simulators.rng import make_rng
 
 logger = logging.getLogger(__name__)
@@ -885,9 +885,7 @@ class MuJoCoBackend(SimulatorBackend):
         height = int(getattr(entry.config, "height", 48))
         fov = float(getattr(entry.config, "fov", 90.0))
 
-        cam_id = mujoco.mj_name2id(
-            self._model, mujoco.mjtObj.mjOBJ_CAMERA, entry.camera_name
-        )
+        cam_id = mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_CAMERA, entry.camera_name)
         origin = np.array(self._data.cam_xpos[cam_id], dtype=np.float64)
         R = self._data.cam_xmat[cam_id].reshape(3, 3)
 
@@ -902,9 +900,7 @@ class MuJoCoBackend(SimulatorBackend):
         body_exclude = -1
         if robot_entry is not None:
             body_exclude = int(
-                mujoco.mj_name2id(
-                    self._model, mujoco.mjtObj.mjOBJ_BODY, robot_entry.body_name
-                )
+                mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_BODY, robot_entry.body_name)
             )
 
         cols = np.arange(width) - cx
@@ -943,9 +939,7 @@ class MuJoCoBackend(SimulatorBackend):
         self._thermal_calls[sensor_id] = call_index + 1
         rng = np.random.default_rng((self._seed, call_index, 7919))
         noise = rng.normal(0.0, self._THERMAL_NOISE_STD_C, temps.shape)
-        temps = np.clip(
-            temps + noise, ambient - 3.0, 60.0
-        ).astype(np.float32)
+        temps = np.clip(temps + noise, ambient - 3.0, 60.0).astype(np.float32)
 
         return {
             "image": temps.reshape(height, width),
@@ -967,9 +961,7 @@ class MuJoCoBackend(SimulatorBackend):
         """Anchor for GPS conversion: +x/east, +y/north, +z/altitude."""
         self._geo_origin = (float(lat), float(lon), float(alt))
 
-    def get_gps_data(
-        self, robot_name: str, cep_m: Optional[float] = None
-    ) -> Dict[str, Any]:
+    def get_gps_data(self, robot_name: str, cep_m: Optional[float] = None) -> Dict[str, Any]:
         """GPS fix from body pose + stored geo origin, with circular-error-prob
         noise (Gaussian sigma = cep_m / 1.1774; deterministic via seed)."""
         if robot_name not in self._robots:

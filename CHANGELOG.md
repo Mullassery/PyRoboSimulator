@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-07
+
+### Added (robotics ecosystem)
+- `roboreco-manifest-v1` scenario manifests (schema, loader, canonical hash, JSON-schema mirror) with an optional `start_time_utc` clock anchor (not part of the hash).
+- `ScenarioRunner`: deterministic seeded MuJoCo worlds from manifests (uuid5 entity ids), `worldstate-v1` snapshots with collision/goal/lifecycle events, runtime `add_entity`/`remove_entity`, ground truth (poses + per-camera 2-D boxes) and per-robot camera calibration.
+- `RoboRecoRecorder`: `roboreco-v1` MCAP recordings (session provenance, world state, ground truth, sensors, events) with epoch-ns log times; `ScenarioRunner.record_step()` writes the full channel set with each sensor at its manifest rate.
+- `/api/v1/sessions`: manifest-driven headless runs with recording download and SSE world-state frames.
+- GPS and thermal sensor generators for the MuJoCo backend.
+- `examples/record_scenario.py` and `examples/make_handoff_fixtures.py` (byte-identical recordings used as test fixtures by downstream repos).
+
+### Fixed (robotics ecosystem)
+- Two robots carrying the same sensor name no longer overwrite each other's calibration.
+- Session recordings from the API now include ground truth and sensor channels.
+
 ### Fixed
 - Deterministic simulator randomness: added `seed` to `SimulatorConfig` and
   `WorldConfig` (plus scenario `WorldConfig`), a shared

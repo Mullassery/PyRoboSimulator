@@ -66,9 +66,7 @@ async def _run_session(record: dict) -> None:
         def run_blocking() -> str:
             manifest = record["manifest"]
             runner = ScenarioRunner.from_manifest(manifest)
-            rec_path = os.path.join(
-                tempfile.gettempdir(), f"roboreco_{record['id']}.mcap"
-            )
+            rec_path = os.path.join(tempfile.gettempdir(), f"roboreco_{record['id']}.mcap")
             with RoboRecoRecorder(
                 rec_path, manifest=manifest, calibrations=runner.calibrations()
             ) as rec:

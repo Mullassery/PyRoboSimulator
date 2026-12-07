@@ -8,9 +8,8 @@ import hashlib
 import json
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from typing_extensions import Annotated
-
 from pydantic import BaseModel, Field, field_validator
+from typing_extensions import Annotated
 
 SCHEMA_VERSION = "roboreco-manifest-v1"
 
@@ -84,9 +83,7 @@ class EntitySpec(BaseModel):
     spawn: SpawnSpec
     collision: CollisionSpec
     visual: VisualSpec = Field(default_factory=lambda: VisualSpec(kind="color"))
-    dynamic: Optional[bool] = Field(
-        None, description="default: entity_type != 'static'"
-    )
+    dynamic: Optional[bool] = Field(None, description="default: entity_type != 'static'")
     goal: Optional[List[float]] = Field(
         None, min_length=3, max_length=3, description="moving agents: goal position meters"
     )
@@ -136,9 +133,9 @@ class ScenarioManifest(BaseModel):
     timestep_s: float = Field(..., gt=0.0, le=0.1, description="physics step seconds")
     duration_s: float = Field(..., gt=0.0, le=3600.0)
     geo_origin: GeoOrigin = Field(default_factory=lambda: GeoOrigin(lat=0.0, lon=0.0))
-    entities: List[
-        Annotated[Union[RobotSpec, EntitySpec], Field(discriminator="entity_type")]
-    ] = Field(..., min_length=1)
+    entities: List[Annotated[Union[RobotSpec, EntitySpec], Field(discriminator="entity_type")]] = (
+        Field(..., min_length=1)
+    )
     environment: EnvironmentSpec = Field(default_factory=EnvironmentSpec)
     provenance: ProvenanceSpec = Field(default_factory=ProvenanceSpec)
     start_time_utc: Optional[str] = Field(

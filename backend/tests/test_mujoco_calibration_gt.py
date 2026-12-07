@@ -33,8 +33,12 @@ def _manifest() -> ScenarioManifest:
                                 "parent_frame": "robot_1/base",
                                 "position": [0.0, 0.0, 0.0],
                                 # Ry(+90deg) xyzw: looks along world -x
-                                "quaternion_xyzw": [0.0, 0.7071067811865476, 0.0,
-                                                    0.7071067811865476],
+                                "quaternion_xyzw": [
+                                    0.0,
+                                    0.7071067811865476,
+                                    0.0,
+                                    0.7071067811865476,
+                                ],
                             },
                             "calibration": {"width": 640, "height": 480, "fov": 60.0},
                         }
