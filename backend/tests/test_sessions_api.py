@@ -143,3 +143,21 @@ async def test_other_users_session_is_404(client, auth_headers):
     assert r.status_code == 404
     r = await client.get(f"/api/v1/sessions/{sid}/recording", headers=other_headers)
     assert r.status_code == 404
+
+
+async def test_session_recording_carries_gt_channels(client, auth_headers, tmp_path):
+    """The API path must write the same channel set consumers rely on."""
+    from mcap.reader import make_reader
+
+    resp = await client.post(
+        "/api/v1/sessions", json={"manifest_yaml": MANIFEST_YAML, "steps": 5}, headers=auth_headers
+    )
+    sid = resp.json()["id"]
+    assert (await _wait_terminal(client, sid, auth_headers))["status"] == "completed"
+    r = await client.get(f"/api/v1/sessions/{sid}/recording", headers=auth_headers)
+    p = tmp_path / "s.mcap"
+    p.write_bytes(r.content)
+    with open(p, "rb") as fh:
+        topics = {ch.topic for _s, ch, _m in make_reader(fh).iter_messages()}
+    assert {"/roboreco/session", "/roboreco/world/state",
+            "/roboreco/gt/robot_1", "/roboreco/gt/target_box"} <= topics

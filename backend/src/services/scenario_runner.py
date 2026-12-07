@@ -233,12 +233,18 @@ class ScenarioRunner:
                 continue
             self._backend.attach_sensor(robot_name, cfg)
             self._robot_sensors.append((robot_name, spec))
-            self._build_calibration_block(spec)
+            self._build_calibration_block(robot_name, spec)
 
-    def _build_calibration_block(self, spec) -> None:
+    @staticmethod
+    def sensor_key(robot_name: str, sensor_id: str) -> str:
+        """Fleet-unique sensor key: two robots may both carry ``rgb_front``."""
+        return f"{robot_name}/{sensor_id}"
+
+    def _build_calibration_block(self, robot_name: str, spec) -> None:
         cal_over = spec.calibration or {}
         block = {
-            "calibration_id": f"cal:{spec.sensor_id}",
+            "calibration_id": f"cal:{self.sensor_key(robot_name, spec.sensor_id)}",
+            "robot_name": robot_name,
             "sensor_id": spec.sensor_id,
             "sensor_type": spec.sensor_type,
             "frame_id": spec.frame_id,
@@ -263,10 +269,23 @@ class ScenarioRunner:
                 "fov_deg": fov,
             }
             block["noise"] = cal_over.get("noise", {"model": "none", "params": {}})
-        self._calibrations[spec.sensor_id] = block
+        self._calibrations[self.sensor_key(robot_name, spec.sensor_id)] = block
 
     def calibrations(self) -> dict[str, dict[str, Any]]:
-        return {k: dict(v) for k, v in self._calibrations.items()}
+        """Calibration blocks keyed ``<robot>/<sensor_id>``.
+
+        A bare ``<sensor_id>`` alias is kept when exactly one robot carries
+        that sensor (single-robot callers keep working); ambiguous names get
+        no alias rather than silently resolving to the wrong robot.
+        """
+        out = {k: dict(v) for k, v in self._calibrations.items()}
+        by_sensor: dict[str, list[str]] = {}
+        for key, block in self._calibrations.items():
+            by_sensor.setdefault(block["sensor_id"], []).append(key)
+        for sensor_id, keys in by_sensor.items():
+            if len(keys) == 1 and sensor_id not in out:
+                out[sensor_id] = dict(self._calibrations[keys[0]])
+        return out
 
     # ---------------- state access ----------------
 
@@ -525,6 +544,55 @@ class ScenarioRunner:
             }
         )
 
+    # ---------------- recording (roboreco-v1) ----------------
+
+    def record_step(self, recorder, ts_ns: int | None = None,
+                    world_state: dict[str, Any] | None = None,
+                    sensors: bool = True) -> dict[str, Any]:
+        """Write one step's full roboreco-v1 channel set.
+
+        World state + events every step, ground truth per entity every step,
+        and each manifest sensor at its own ``rate_hz`` (so a 30 Hz camera on
+        a 500 Hz physics loop is recorded ~every 17th step). Every producer
+        (session API, examples, scripts) uses this so recordings handed to
+        PyRoboFrames / pyroboreplay always carry the same channels.
+
+        ``ts_ns`` defaults to the recorder's epoch-anchored log time for the
+        step's sim time. Returns the world-state dict that was recorded.
+        """
+        ws = world_state if world_state is not None else self.build_world_state()
+        if ts_ns is None:
+            ts_ns = recorder.log_time_ns(ws["sim_time_s"])
+        recorder.record_world_state(ws, ts_ns)
+        recorder.record_events(ws["events"], ts_ns)
+        gt = self.ground_truth()
+        for name, eid in self.entity_ids.items():
+            if eid in gt:
+                recorder.record_gt(name, gt[eid], ts_ns)
+        if sensors:
+            self._record_due_sensors(recorder, ts_ns, float(ws["sim_time_s"]))
+        return ws
+
+    def _record_due_sensors(self, recorder, ts_ns: int, sim_time_s: float) -> None:
+        if not hasattr(self, "_sensor_next_due"):
+            self._sensor_next_due: dict[str, float] = {}
+            if self._camera_sensors() and hasattr(self._backend, "enable_rendering"):
+                self._backend.enable_rendering()
+        eps = 1e-9
+        for robot_name, spec in self._robot_sensors:
+            key = self.sensor_key(robot_name, spec.sensor_id)
+            due = self._sensor_next_due.get(key, sim_time_s)
+            if sim_time_s + eps < due:
+                continue
+            rate = float(getattr(spec, "rate_hz", 0.0) or 0.0)
+            self._sensor_next_due[key] = due + (1.0 / rate if rate > 0 else 0.0)
+            try:
+                data = self._backend.get_sensor_data(robot_name, spec.sensor_id)
+            except Exception as exc:  # noqa: BLE001 - e.g. no GL context headless
+                logger.warning("sensor %s not recorded: %s", key, exc)
+                continue
+            recorder.record_sensor(key, data, ts_ns, robot_id=self.entity_ids.get(robot_name))
+
     # ---------------- ground truth ----------------
 
     def _camera_world_pose(self, robot_name: str, spec):
@@ -627,7 +695,7 @@ class ScenarioRunner:
                     bbox[key] = None
                     continue
                 proj = self._project_bbox(
-                    R, cam_pos, pose, half, self._calibrations[spec.sensor_id]["intrinsics"]
+                    R, cam_pos, pose, half, self._calibrations[self.sensor_key(robot_name, spec.sensor_id)]["intrinsics"]
                 )
                 if proj is None:
                     bbox[key] = None

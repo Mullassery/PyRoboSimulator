@@ -107,6 +107,17 @@ class EnvironmentSpec(BaseModel):
     time_of_day: str = Field(default="noon")
 
 
+def epoch_ns_from_iso(value: str) -> int:
+    """Parse an ISO-8601 time (``Z`` or offset required) to ns since epoch."""
+    from datetime import datetime, timezone
+
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        raise ValueError("start_time_utc needs a timezone (e.g. 2026-01-01T00:00:00Z)")
+    delta = dt.astimezone(timezone.utc) - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return (delta.days * 86_400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1_000
+
+
 class ProvenanceSpec(BaseModel):
     """Author-supplied provenance; runtime fields are added later by the sim."""
 
@@ -130,6 +141,26 @@ class ScenarioManifest(BaseModel):
     ] = Field(..., min_length=1)
     environment: EnvironmentSpec = Field(default_factory=EnvironmentSpec)
     provenance: ProvenanceSpec = Field(default_factory=ProvenanceSpec)
+    start_time_utc: Optional[str] = Field(
+        None,
+        description=(
+            "ISO-8601 UTC wall-clock time of sim_time_s = 0. Anchors recording "
+            "log times (ns since epoch). Omit to use the wall clock at recording "
+            "start; set it for byte-identical recordings. Not part of the "
+            "canonical hash: it moves the clock, not the scenario."
+        ),
+    )
+
+    @field_validator("start_time_utc")
+    @classmethod
+    def _start_time_is_iso8601(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None:
+            epoch_ns_from_iso(v)
+        return v
+
+    def start_epoch_ns(self) -> Optional[int]:
+        """``start_time_utc`` as ns since the Unix epoch (None when unset)."""
+        return epoch_ns_from_iso(self.start_time_utc) if self.start_time_utc else None
 
     @field_validator("seed")
     @classmethod
@@ -150,10 +181,13 @@ class ScenarioManifest(BaseModel):
             return cls.from_dict(yaml.safe_load(f))
 
     def to_dict(self) -> Dict[str, Any]:
-        return self.model_dump(mode="python")
+        data = self.model_dump(mode="python")
+        if data.get("start_time_utc") is None:
+            data.pop("start_time_utc", None)  # unset: same dict as pre-clock manifests
+        return data
 
     def canonical_hash(self) -> str:
-        payload = json.dumps(
-            self.to_dict(), sort_keys=True, separators=(",", ":")
-        ).encode("utf-8")
+        data = self.to_dict()
+        data.pop("start_time_utc", None)  # clock anchor, not scenario content
+        payload = json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(payload).hexdigest()

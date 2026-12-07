@@ -69,8 +69,9 @@ def _build(mujoco_backend_cls):
 
 def test_calibrations_shape(mujoco_backend_cls):
     r = _build(mujoco_backend_cls)
-    cal = r.calibrations()["rgb_front"]
-    assert cal["calibration_id"] == "cal:rgb_front"
+    cal = r.calibrations()["rgb_front"]  # unique sensor name -> bare alias kept
+    assert cal is not None and r.calibrations()["robot_1/rgb_front"] == cal
+    assert cal["calibration_id"] == "cal:robot_1/rgb_front"
     assert cal["parent_frame"] == "robot_1/base"
     intr = cal["intrinsics"]
     assert intr["width"] == 640 and intr["height"] == 480

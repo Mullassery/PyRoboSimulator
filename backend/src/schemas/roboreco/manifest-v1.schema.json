@@ -510,6 +510,19 @@
       "title": "Seed",
       "type": "integer"
     },
+    "start_time_utc": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "ISO-8601 UTC wall-clock time of sim_time_s = 0. Anchors recording log times (ns since epoch). Omit to use the wall clock at recording start; set it for byte-identical recordings. Not part of the canonical hash: it moves the clock, not the scenario.",
+      "title": "Start Time Utc"
+    },
     "timestep_s": {
       "description": "physics step seconds",
       "exclusiveMinimum": 0.0,

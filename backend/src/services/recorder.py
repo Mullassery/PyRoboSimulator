@@ -9,14 +9,23 @@ Channels:
 
 Every message is JSON-encoded (jsonschema schema encoding). The envelope is
 provenance-first: {"provenance": provenance-v1 dict, ..., "data": payload}.
-Log/publish time are ns on the wire; payloads carry sim_time_s in seconds
-(PHASE1 §2 clock rules).
+
+Clock (PHASE1 §2): payloads carry sim_time_s (authoritative, seconds); MCAP
+log/publish times are ns since the Unix epoch:
+
+    log_time_ns = epoch_anchor_ns + round(sim_time_s * 1e9)
+
+``epoch_anchor_ns`` is the manifest's ``start_time_utc`` when set (byte-identical
+recordings), else the wall clock when the recorder opens. The session message
+carries ``clock = {"epoch_anchor_ns", "source", "log_time"}`` so consumers can map
+either way. Wall time never enters physics.
 """
 
 import base64
 import io
 import json
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -82,10 +91,21 @@ class RoboRecoRecorder:
         self._manifest = manifest
         self._provenance = provenance_v1(manifest)
         self._calibrations = calibrations or {}
+        anchor = manifest.start_epoch_ns() if hasattr(manifest, "start_epoch_ns") else None
+        self.clock = {
+            "epoch_anchor_ns": int(anchor) if anchor is not None else time.time_ns(),
+            "source": "manifest.start_time_utc" if anchor is not None else "wall_clock_at_record_start",
+            "log_time": "epoch_anchor_ns + sim_time_s * 1e9",
+        }
         self._writer = Writer(open(self._path, "wb"))
         self._finished = False
         self._writer.start()
         self._channels: Dict[str, int] = {}
+        self._session_pending = False
+
+    def log_time_ns(self, sim_time_s: float) -> int:
+        """MCAP log time (ns since epoch) for a sim time (PHASE1 §2)."""
+        return self.clock["epoch_anchor_ns"] + int(round(float(sim_time_s) * 1e9))
 
     def __enter__(self) -> "RoboRecoRecorder":
         return self
@@ -98,6 +118,8 @@ class RoboRecoRecorder:
 
     def close(self) -> None:
         if not self._finished:
+            if self._session_pending:
+                self._write_session(self.log_time_ns(0.0))
             self._writer.finish()
             self._writer.flush()
             self._finished = True
@@ -121,23 +143,39 @@ class RoboRecoRecorder:
             self._channels[topic] = self._writer.register_channel(topic, "json", sid)
         return self._channels[topic]
 
-    def _record(self, topic: str, schema_name: str, payload: Dict[str, Any], ts_ns: int) -> None:
+    def _record(
+        self, topic: str, schema_name: str, payload: Dict[str, Any], ts_ns: Optional[int]
+    ) -> None:
+        if ts_ns is None:
+            ts_ns = self.log_time_ns(payload.get("sim_time_s", 0.0))
+        if self._session_pending and topic != "/roboreco/session":
+            # session block lands at the first data frame's time, so the
+            # recording's timeline does not start with an empty lead-in
+            self._write_session(ts_ns)
         env = self._envelope(payload, ts_ns)
         cid = self._channel(topic, schema_name)
         self._writer.add_message(cid, ts_ns, json.dumps(env).encode(), ts_ns)
 
     # ---------------- channels (PHASE1 §6) ----------------
 
-    def record_session(self) -> None:
-        """provenance-v1 block, first frame — call exactly once."""
-        self._record(
-            "/roboreco/session",
-            "provenance",
-            dict(self._provenance),
-            0,
-        )
+    def record_session(self, ts_ns: Optional[int] = None) -> None:
+        """provenance-v1 block, first frame — call exactly once.
 
-    def record_world_state(self, ws: Dict[str, Any], ts_ns: int) -> None:
+        Without ``ts_ns`` the block is written just before the first data
+        message, stamped with that message's log time.
+        """
+        if ts_ns is None:
+            self._session_pending = True
+            return
+        self._write_session(ts_ns)
+
+    def _write_session(self, ts_ns: int) -> None:
+        self._session_pending = False
+        payload = dict(self._provenance)
+        payload["clock"] = dict(self.clock)
+        self._record("/roboreco/session", "provenance", payload, ts_ns)
+
+    def record_world_state(self, ws: Dict[str, Any], ts_ns: Optional[int] = None) -> None:
         self._record(
             "/roboreco/world/state",
             "worldstate",
@@ -145,11 +183,11 @@ class RoboRecoRecorder:
             ts_ns,
         )
 
-    def record_events(self, events, ts_ns: int) -> None:
+    def record_events(self, events, ts_ns: Optional[int] = None) -> None:
         for event in events:
             self.record_event(event, ts_ns)
 
-    def record_event(self, event: Dict[str, Any], ts_ns: int) -> None:
+    def record_event(self, event: Dict[str, Any], ts_ns: Optional[int] = None) -> None:
         eids = event.get("entity_ids") or []
         self._record(
             "/events",
@@ -164,7 +202,7 @@ class RoboRecoRecorder:
             ts_ns,
         )
 
-    def record_sensor(self, name: str, sensor_data, ts_ns: int) -> None:
+    def record_sensor(self, name: str, sensor_data, ts_ns: Optional[int] = None, robot_id: Optional[str] = None) -> None:
         st = getattr(sensor_data.sensor_type, "value", sensor_data.sensor_type)
         sensor_type = str(getattr(st, "value", st)).lower().replace("_camera", "")
         raw = sensor_data.raw_data if isinstance(sensor_data.raw_data, dict) else {}
@@ -177,7 +215,7 @@ class RoboRecoRecorder:
             "sim_time_s": float(sensor_data.timestamp),
             "sensor_id": sensor_data.sensor_name,
             "sensor_type": sensor_type,
-            "robot_id": None,
+            "robot_id": robot_id,
             "frame_id": cal["frame_id"] if cal else name,
             "calibration": cal,
             "data": data,
@@ -185,10 +223,15 @@ class RoboRecoRecorder:
         self._record(f"/roboreco/sensors/{name}", "sensors", payload, ts_ns)
 
     def _calibration_for(self, name: str) -> Optional[Dict[str, Any]]:
-        for sensor_id, block in self._calibrations.items():
-            if name.endswith(sensor_id):
-                return block
-        return None
+        """Exact ``<robot>/<sensor_id>`` match first; suffix match only if unique."""
+        if name in self._calibrations:
+            return self._calibrations[name]
+        hits = {
+            id(block): block
+            for key, block in self._calibrations.items()
+            if name.endswith("/" + key) or name.endswith("_" + key) or key.endswith("/" + name)
+        }
+        return next(iter(hits.values())) if len(hits) == 1 else None
 
     def _jpeg_payload(self, name: str, rgb) -> Optional[Dict[str, Any]]:
         if rgb is None:
@@ -206,7 +249,7 @@ class RoboRecoRecorder:
             "frame_id": cal["frame_id"] if cal else name,
         }
 
-    def record_gt(self, robot_name: str, gt_block: Dict[str, Any], ts_ns: int) -> None:
+    def record_gt(self, robot_name: str, gt_block: Dict[str, Any], ts_ns: Optional[int] = None) -> None:
         self._record(
             f"/roboreco/gt/{robot_name}",
             "gt",

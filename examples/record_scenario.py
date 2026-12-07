@@ -74,16 +74,7 @@ def main() -> None:
         rec.record_session()
         for _ in range(20):
             runner.step()
-            ws = runner.build_world_state()
-            ts = 1_000_000_000 + int(ws["sim_time_s"] * 1e9)
-            rec.record_world_state(ws, ts)
-            rec.record_events(ws["events"], ts)
-            gt = runner.ground_truth()
-            for name, eid in runner.entity_ids.items():
-                if gt.get(eid):
-                    rec.record_gt(name, gt[eid], ts)
-            sensor = backend.get_sensor_data("robot_1", "rgb_front")
-            rec.record_sensor("robot_1/rgb_front", sensor, ts)
+            runner.record_step(rec, world_state=runner.build_world_state())
 
     # round-trip: read the recording back
     counts: dict = {}

@@ -76,9 +76,10 @@ async def _run_session(record: dict) -> None:
                 for _ in range(record["steps_requested"]):
                     runner.step()
                     ws = runner.build_world_state()
-                    ts = 1_000_000_000 + int(ws["sim_time_s"] * 1e9)
-                    rec.record_world_state(ws, ts)
-                    rec.record_events(ws["events"], ts)
+                    # same channel set as every other producer: world state,
+                    # events, ground truth, sensors at their manifest rates;
+                    # log times are epoch ns anchored by the recorder
+                    runner.record_step(rec, world_state=ws)
                     record["frames"].append(ws)
                     record["steps_done"] += 1
             return rec_path
