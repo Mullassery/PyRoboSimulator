@@ -17,7 +17,7 @@ Usage (from the backend venv)::
     python examples/make_handoff_fixtures.py OUT_DIR
 
 then copy the files into each consumer's fixture directory (see
-``robotics-ecosystem/scripts/handoff_check.py --refresh-fixtures``).
+``PyRoboStudio/scripts/ecosystem/handoff_check.py --refresh-fixtures``).
 """
 
 import copy
