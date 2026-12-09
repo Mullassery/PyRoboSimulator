@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `import pyrobosimulator` no longer fails with `ModuleNotFoundError: numpy` on a base
+  install. `gym_env` now imports NumPy on first use; NumPy comes with the `rl` extra.
+  (0.12.5 on PyPI has this bug.)
+
+### Changed
+
+- Release workflow builds wheels for Linux x86_64/aarch64, macOS arm64/x86_64 and
+  Windows x64, smoke-installs each one, and publishes them; earlier releases shipped
+  only a macOS arm64 wheel.
+
 ## [0.13.0] - 2026-12-07
 
 ### Added (robotics ecosystem)

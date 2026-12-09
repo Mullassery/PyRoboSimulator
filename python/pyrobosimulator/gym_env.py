@@ -11,9 +11,26 @@ Install::
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
+else:
+
+    class _LazyNumpy:
+        """Import numpy on first use: it ships with the ``rl`` extra, not the
+        base install, and ``pyrobosimulator/__init__`` imports this module."""
+
+        def __getattr__(self, name: str) -> Any:
+            try:
+                import numpy
+            except ImportError as exc:
+                raise RLUnavailable(
+                    'NumPy is required. Install with `pip install "pyrobosimulator[rl]"`.'
+                ) from exc
+            return getattr(numpy, name)
+
+    np = _LazyNumpy()
 
 
 class RLUnavailable(RuntimeError):
