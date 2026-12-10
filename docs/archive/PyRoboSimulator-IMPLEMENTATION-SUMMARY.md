@@ -380,7 +380,7 @@ Once Phase 0 validates, Phase 1 will add:
 - ROS2: See `ROS2-NAV2-Integration.md`
 - Quick reference: See `Quick-Start.md`
 
-**All files are in:** `/Users/georgimullassery/`
+**All files are in:** `~/`
 
 ---
 

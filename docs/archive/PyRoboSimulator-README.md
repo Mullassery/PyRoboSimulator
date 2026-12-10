@@ -182,7 +182,7 @@ PyRoboSimulator is a next-generation **simulation platform** that bridges AAA-ga
 ## 📂 File Locations (All Ready)
 
 ```
-/Users/georgimullassery/
+~/
 
 ├── PyRoboSimulator-README.md (YOU ARE HERE)
 ├── PyRoboSimulator-IMPLEMENTATION-SUMMARY.md

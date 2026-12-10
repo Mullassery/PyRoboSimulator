@@ -83,7 +83,7 @@ IMPLEMENTATION-SUMMARY.md (Entry Point)
     ├─→ Visual-Engine-Architecture.md (4-Phase Roadmap)
     │   └─→ Shows how Phase 0 leads to Phase 1/2/3
     │
-    └─→ [Your directory: /Users/georgimullassery/]
+    └─→ [Your directory: ~/]
         (All files ready for implementation)
 ```
 

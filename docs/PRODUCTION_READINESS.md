@@ -1,6 +1,6 @@
 # Production Readiness Assessment: pyrobosimulator
 
-**Repository:** /Users/georgimullassery/Desktop/Projects/pyrobosimulator
+**Repository:** https://github.com/Mullassery/PyRoboSimulator
 **Assessment Date:** 2026-10-27T06:21:17Z
 **Assessment Type:** Read-only audit (no source code modifications)
 

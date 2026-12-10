@@ -7,7 +7,7 @@ version = "0.13.0"
 edition = "2021"
 authors = ["Georgi Mullassery <mullassery@gmail.com>"]
 license = "Apache-2.0"
-repository = "https://github.com/Mullassery/pyrobosimulator"
+repository = "https://github.com/Mullassery/PyRoboSimulator"
 
 [package]
 name = "pyrobosimulator"

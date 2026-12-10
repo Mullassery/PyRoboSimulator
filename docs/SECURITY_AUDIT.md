@@ -1,7 +1,7 @@
 # Security Vulnerability Audit - pyrobosimulator
 
 **Audit Date:** 2026-10-27
-**Repository:** /Users/georgimullassery/Desktop/Projects/pyrobosimulator
+**Repository:** https://github.com/Mullassery/PyRoboSimulator
 **Total Findings:** 22
 
 ## Summary
