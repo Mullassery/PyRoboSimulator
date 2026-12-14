@@ -104,7 +104,7 @@ dev = [
     "isort==5.13.2",
     "flake8==6.1.0",
     "pylint>=3.3.8",
-    "mypy==1.7.1",
+    "mypy==2.4.1",
     "bandit>=1.7.8",
     # bandit imports pbr.version at runtime but doesn't declare it in its own
     # install_requires (only setup_requires) - without this, `bandit` fails
