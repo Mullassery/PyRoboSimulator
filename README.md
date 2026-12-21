@@ -2,11 +2,20 @@
 
 **Simulate the fleet. Generate the scenario. Inspect the sensor stream.** An AI-native multi-agent simulator with a pip-installable Rust core, a FastAPI simulation service, synthetic RGB/depth/LiDAR/thermal sensors, and real MuJoCo physics.
 
-[![CI](../PyRoboSimulator/actions/workflows/ci-cd.yaml/badge.svg)](../PyRoboSimulator/actions/workflows/ci-cd.yaml)
-[![PyPI](https://img.shields.io/pypi/v/pyrobosimulator)](https://pypi.org/project/pyrobosimulator/)
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
+<!-- badges:start -->
+[![PyPI Version](https://img.shields.io/pypi/v/pyrobosimulator?logo=pypi&logoColor=white)](https://pypi.org/project/pyrobosimulator/)
+[![PyPI Downloads](https://img.shields.io/pypi/dm/pyrobosimulator?label=downloads%2Fmonth&logo=pypi&logoColor=white)](https://pypistats.org/packages/pyrobosimulator)
+[![Python Versions](https://img.shields.io/pypi/pyversions/pyrobosimulator?logo=python&logoColor=white)](https://pypi.org/project/pyrobosimulator/)
+[![License](https://img.shields.io/github/license/Mullassery/PyRoboSimulator)](https://github.com/Mullassery/PyRoboSimulator/blob/main/LICENSE)
+
+[![CI](https://github.com/Mullassery/PyRoboSimulator/actions/workflows/ci-cd.yaml/badge.svg?branch=main)](https://github.com/Mullassery/PyRoboSimulator/actions/workflows/ci-cd.yaml)
 [![NVIDIA](https://img.shields.io/badge/NVIDIA-optional-76B900?logo=nvidia&logoColor=white)](#nvidia-ecosystem)
+
+[![GitHub Stars](https://img.shields.io/github/stars/Mullassery/PyRoboSimulator?style=social)](https://github.com/Mullassery/PyRoboSimulator/stargazers)
+[![GitHub Forks](https://img.shields.io/github/forks/Mullassery/PyRoboSimulator?style=social)](https://github.com/Mullassery/PyRoboSimulator/forks)
+[![Last Commit](https://img.shields.io/github/last-commit/Mullassery/PyRoboSimulator)](https://github.com/Mullassery/PyRoboSimulator/commits/main)
+[![Open Issues](https://img.shields.io/github/issues/Mullassery/PyRoboSimulator)](https://github.com/Mullassery/PyRoboSimulator/issues)
+<!-- badges:end -->
 
 > **Why it exists:** testing multi-robot behavior needs thousands of cheap, reproducible runs — not one expensive photo-real scene. PyRoboSimulator gives you a fast multi-agent core, a service API for parallel experiments, and pluggable physics: real MuJoCo today, NVIDIA Isaac Sim as an explicit scaffold, not a fake integration.
 
