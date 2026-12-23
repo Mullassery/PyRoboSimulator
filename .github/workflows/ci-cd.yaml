@@ -232,6 +232,9 @@ jobs:
     name: Rust core and Python package
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # RocksDB 8 leaves out an include that GCC 13 and later need.
+      CXXFLAGS: -include cstdint
 
     steps:
       - uses: actions/checkout@v4
