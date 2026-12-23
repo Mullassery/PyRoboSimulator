@@ -34,7 +34,10 @@ type: Opaque
 stringData:
   DATABASE_URL: "postgresql+asyncpg://user:password@postgres:5432/pyrobosim_prod"
   REDIS_URL: "redis://redis:6379/0"
-  SECRET_KEY: "your-super-secret-key-change-in-production"
+  # Required: replace with a private random value before applying, or create
+  # the secret with kubectl (docs/DEPLOYMENT.md). The app refuses to start
+  # with an empty or placeholder key.
+  SECRET_KEY: ""
 
 ---
 # Deployment
