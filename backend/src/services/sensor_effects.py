@@ -1,5 +1,7 @@
 """Shared sensor effect helpers for numpy-based image/data processing."""
 
+from typing import Optional
+
 import numpy as np
 
 
@@ -145,7 +147,11 @@ def apply_color_grading(image: np.ndarray, preset: str) -> np.ndarray:
 
 
 def add_gaussian_noise(
-    array: np.ndarray, sigma: float, value_min: float, value_max: float
+    array: np.ndarray,
+    sigma: float,
+    value_min: float,
+    value_max: float,
+    rng: Optional[np.random.Generator] = None,
 ) -> np.ndarray:
     """Add Gaussian noise to an array, clipped to range.
 
@@ -153,6 +159,7 @@ def add_gaussian_noise(
         array: Input array (any shape)
         sigma: Standard deviation of noise
         value_min, value_max: Clipping range
+        rng: Where the noise comes from; numpy's global state unless given
 
     Returns:
         Noisy array, clipped and same dtype as input
@@ -160,7 +167,7 @@ def add_gaussian_noise(
     if sigma == 0:
         return array
 
-    noise = np.random.normal(0, sigma, array.shape)
+    noise = (rng or np.random).normal(0, sigma, array.shape)
     result = array.astype(np.float32) + noise
     return np.clip(result, value_min, value_max).astype(array.dtype)
 

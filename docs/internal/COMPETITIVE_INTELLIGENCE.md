@@ -84,7 +84,7 @@ Scope: PyRoboSimulator 0.12.5 (Rust/PyO3 core + FastAPI backend, Apache-2.0). Im
 | Deterministic seeding / domain randomization | Partial | Partial | Partial | Yes | Weaker: seeded draws only; bit-exact not verified |
 | Multi-agent behavior (BT/A*/RVO) | Yes | Partial | Partial | No | Ahead: built-in behavior/memory/messaging stack |
 | Persistence (RocksDB / Postgres / Redis) | Partial | Partial | Partial | Partial | Mixed: RocksDB real; Postgres/Redis partially wired |
-| Maturity / green test suite | No | Yes | Yes | Yes | Weaker: alpha, 5 known backend failures |
+| Maturity / green test suite | Partial | Yes | Yes | Yes | Weaker: beta, with a green suite since 2026-12-23 |
 
 ### Gaps that matter (ranked)
 1. **Physics and sensor fidelity are weaker, not absent.** The pip core is gravity plus forward-Euler with AABB/O(n²) collision (README "Features"); real contacts/joints only appear through the MuJoCo backend, and RGB/depth/LiDAR/thermal streams are explicitly "procedural/mock, not photorealistic". Gazebo and Webots ship mature contact physics and ray sensors; Isaac Lab adds RTX sensors. This blocks sim-to-real perception work. Effort: L.

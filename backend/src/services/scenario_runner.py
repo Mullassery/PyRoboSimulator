@@ -209,6 +209,7 @@ class ScenarioRunner:
             elif kind == "lidar":
                 cfg = LidarConfig(
                     name=spec.sensor_id,
+                    sensor_type=SensorType.LIDAR,
                     parent_link=mount.parent_frame,
                     position=tuple(mount.position),
                     rotation=tuple(mount.quaternion_xyzw),
@@ -216,6 +217,7 @@ class ScenarioRunner:
             elif kind == "imu":
                 cfg = IMUConfig(
                     name=spec.sensor_id,
+                    sensor_type=SensorType.IMU,
                     parent_link=mount.parent_frame,
                     position=tuple(mount.position),
                     rotation=tuple(mount.quaternion_xyzw),

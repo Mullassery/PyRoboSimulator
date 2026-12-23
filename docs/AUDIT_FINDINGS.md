@@ -1,5 +1,13 @@
 # Audit findings — 2026-10-26
 
+> **Update, 2026-12-23.** The backend suite is green (1,027 passed, 3 skipped with
+> every extra installed). CI covers the Rust core, the Python package and the
+> frontend, whose lint works. Strict mypy has 602 errors and CI fails on new ones.
+> Synthetic sensors are seeded. Still open: simulations and users are kept in memory,
+> the viewer gets no frames, there is no benchmark, and the deploy jobs wait for a
+> decision (they only run when `GCP_ENABLED` is set). Items below that say otherwise
+> are history.
+
 This file records the current portfolio-audit findings for pyrobosimulator. It
 is documentation only; no code or release artifacts were changed. The fuller
 evidence report is kept in the portfolio workspace at

@@ -88,6 +88,7 @@ if HAS_APP:
 
         auth_router.users_db.clear()
         auth_router.next_user_id = 1
+        simulations_router.stop_all()
         simulations_router.simulations_db.clear()
         simulations_router.next_sim_id = 1
 
@@ -95,6 +96,7 @@ if HAS_APP:
 
         auth_router.users_db.clear()
         auth_router.next_user_id = 1
+        simulations_router.stop_all()
         simulations_router.simulations_db.clear()
         simulations_router.next_sim_id = 1
 

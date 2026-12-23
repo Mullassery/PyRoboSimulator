@@ -12,6 +12,7 @@
 use pyo3::prelude::*;
 
 #[pyclass]
+#[derive(Default)]
 pub struct NarrativeEngine;
 
 #[pymethods]

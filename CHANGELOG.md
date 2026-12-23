@@ -7,14 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-24
+
 ### Fixed
 
+- Starting a simulation over the API now runs it. Before, it only changed a status:
+  progress was always 50 %, and results, summary, agents and stream always answered 404.
+- Results, summary, agents and stream need a login and are the owner's only.
+- A manifest whose robot carries a lidar or an IMU no longer crashes.
+- `env.reset(seed=...)` in the Gymnasium adapter restarts the episode; it did nothing
+  with `SimulationEngine`, which had no `reset`.
+- Sensor noise and generated scenarios can be repeated, and creating an engine no
+  longer reseeds NumPy for the whole process.
+- Viewer: shift-click adds to the selection instead of replacing it, and clicking the
+  only selected agent clears it.
+- `AgentMemory.update_relationship` with someone new, `DepthSensor`, `ThermalSensor`
+  and the dashboard's progress panel no longer crash; traffic lights learned for a
+  region are kept.
+- The backend's distribution is now called `pyrobosimulator-backend`. It shared the
+  core's name, so installing one removed the other.
 - `import pyrobosimulator` no longer fails with `ModuleNotFoundError: numpy` on a base
   install. `gym_env` now imports NumPy on first use; NumPy comes with the `rl` extra.
   (0.12.5 on PyPI has this bug.)
 
+### Added
+
+- `seed` and `reset()` on `SimulationEngine`, `seed` when creating a simulation, and
+  `seed` or `rng` on the scenario generators and noise models.
+- CI for the Rust core, the Python package and the frontend, and a type check that
+  fails on any new error (`backend/scripts/mypy_ratchet.py`).
+
 ### Changed
 
+- Development status is beta. The Isaac Sim and SANA-WM adapters stay alpha.
+- The API refuses `scenario_id`, which was ignored, and runs too large to finish.
 - Release workflow builds wheels for Linux x86_64/aarch64, macOS arm64/x86_64 and
   Windows x64, smoke-installs each one, and publishes them; earlier releases shipped
   only a macOS arm64 wheel.

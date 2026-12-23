@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[pyclass(eq, eq_int)]
+#[pyclass(eq, eq_int, from_py_object)]
 pub enum AgentType {
     Robot,
     Human,
@@ -13,7 +13,7 @@ pub enum AgentType {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[pyclass]
+#[pyclass(from_py_object)]
 pub struct Agent {
     pub id: String,
     pub agent_type: AgentType,
@@ -117,8 +117,8 @@ impl Agent {
             self.velocity[i] += self.acceleration[i] * dt;
         }
 
-        let speed = (self.velocity[0].powi(2) + self.velocity[1].powi(2) + self.velocity[2].powi(2))
-            .sqrt();
+        let speed =
+            (self.velocity[0].powi(2) + self.velocity[1].powi(2) + self.velocity[2].powi(2)).sqrt();
         if speed > self.max_velocity && speed > 0.0 {
             let scale = self.max_velocity / speed;
             for v in &mut self.velocity {
@@ -126,8 +126,8 @@ impl Agent {
             }
         }
 
-        for i in 0..3 {
-            self.position[i] += old_velocity[i] * dt;
+        for (position, velocity) in self.position.iter_mut().zip(old_velocity) {
+            *position += velocity * dt;
         }
 
         self.acceleration = [0.0, 0.0, 0.0];
@@ -172,7 +172,11 @@ mod tests {
         for _ in 0..10 {
             a.step(0.1);
         }
-        assert!((a.position()[0] - 2.0).abs() < EPS, "got {:?}", a.position());
+        assert!(
+            (a.position()[0] - 2.0).abs() < EPS,
+            "got {:?}",
+            a.position()
+        );
     }
 
     #[test]
@@ -218,8 +222,8 @@ mod tests {
         // A huge one-shot force should still leave speed capped at 5.0.
         a.apply_force(0.0, 0.0, 100_000.0);
         a.step(1.0);
-        let speed = (a.velocity()[0].powi(2) + a.velocity()[1].powi(2) + a.velocity()[2].powi(2))
-            .sqrt();
+        let speed =
+            (a.velocity()[0].powi(2) + a.velocity()[1].powi(2) + a.velocity()[2].powi(2)).sqrt();
         assert!(speed <= 5.0 + EPS, "got speed {speed}");
     }
 

@@ -1,11 +1,11 @@
+use chrono::Utc;
 use pyo3::prelude::*;
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
-use chrono::Utc;
 use std::collections::HashMap;
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[pyclass]
+#[pyclass(from_py_object)]
 pub struct World {
     pub id: String,
     pub name: String,
@@ -20,7 +20,7 @@ pub struct World {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct WorldMetadata {
     pub description: Option<String>,
-    pub fidelity_level: String,  // Scientific | Robotics | Cinematic
+    pub fidelity_level: String, // Scientific | Robotics | Cinematic
     pub simulation_speed: f64,
     pub tags: Vec<String>,
 }
@@ -225,7 +225,8 @@ mod tests {
         let pairs = w.detect_collisions();
         assert_eq!(pairs.len(), 1);
         let (p1, p2) = &pairs[0];
-        let found: std::collections::HashSet<&str> = [p1.as_str(), p2.as_str()].into_iter().collect();
+        let found: std::collections::HashSet<&str> =
+            [p1.as_str(), p2.as_str()].into_iter().collect();
         assert!(found.contains(id_a.as_str()) && found.contains(id_b.as_str()));
     }
 }

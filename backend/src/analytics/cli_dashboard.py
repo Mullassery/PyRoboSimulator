@@ -207,8 +207,8 @@ class ProgressPanel(Static):
             return "█" * filled + "░" * (20 - filled)
 
         # Simulation progress
-        if latest_sim and narrative and narrative.goals_total > 0:
-            goal_progress = (latest_sim.goals_completed / narrative.goals_total) * 100
+        if latest_sim and narrative and narrative.goal_progress:
+            goal_progress = (latest_sim.goals_completed / len(narrative.goal_progress)) * 100
             progress_lines.append(f"Goals:        [{goal_progress:5.1f}%] {bar(goal_progress)}")
 
         # Sequence progress

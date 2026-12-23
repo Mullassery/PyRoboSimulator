@@ -7,6 +7,12 @@ on:
       - develop
     paths:
       - 'backend/**'
+      - 'frontend/**'
+      - 'pyrobosimulator-core/**'
+      - 'python/**'
+      - 'tests/**'
+      - 'Cargo.*'
+      - 'pyproject.toml'
       - '.github/workflows/ci-cd.yaml'
   pull_request:
     branches:
@@ -14,6 +20,13 @@ on:
       - develop
     paths:
       - 'backend/**'
+      - 'frontend/**'
+      - 'pyrobosimulator-core/**'
+      - 'python/**'
+      - 'tests/**'
+      - 'Cargo.*'
+      - 'pyproject.toml'
+      - '.github/workflows/ci-cd.yaml'
 
 env:
   REGISTRY: gcr.io
@@ -42,25 +55,21 @@ jobs:
 
       - name: Format check (black)
         working-directory: backend
-        run: black --check src/ tests/
+        run: black --check src/ tests/ scripts/
 
       - name: Import sort check (isort)
         working-directory: backend
-        run: isort --check-only src/ tests/
+        run: isort --check-only src/ tests/ scripts/
 
       - name: Lint (flake8)
         working-directory: backend
-        run: flake8 src/ tests/ --max-line-length=100
+        run: flake8 src/ tests/ scripts/ --max-line-length=100
 
-      - name: Type check (mypy)
+      - name: Type check (mypy, no new errors)
         working-directory: backend
-        run: mypy src/
-        # pyproject.toml turns on `strict = true`, which this 89-file
-        # backend has never actually satisfied (500+ pre-existing errors,
-        # not something introduced recently) -- not blocking on that debt
-        # while it's cleaned up incrementally, same as the Rust workspace's
-        # clippy step in other repos in this org.
-        continue-on-error: true
+        # Strict mode has a backlog, listed in mypy_baseline.json. This fails on
+        # anything that is not in it. After fixing some: --update.
+        run: python scripts/mypy_ratchet.py
 
   # Security checks (bandit + safety) - independent of Code Quality so a lint
   # failure never hides whether the code has a real security finding.
@@ -196,6 +205,66 @@ jobs:
           MINIMUM_GREEN: 85
           MINIMUM_ORANGE: 70
 
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run type-check
+      - run: npm test
+      - run: npm run build
+
+  core:
+    name: Rust core and Python package
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install libclang (RocksDB bindings)
+        run: sudo apt-get update && sudo apt-get install -y libclang-dev
+
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+      - name: Install the package as a user would, next to the backend
+        run: |
+          python -m pip install maturin
+          maturin build --out dist
+          python -m pip install -e "backend[dev]" "$(ls dist/*.whl)[rl]"
+
+      - run: python -m pytest tests python/pyrobosimulator/tests --import-mode=importlib
+
+      - name: Gymnasium adapter over the real engine
+        working-directory: backend
+        run: python -m pytest --no-cov tests/test_gym_with_engine.py
+
   # Build Docker image
   build:
     name: Build Docker Image
@@ -205,6 +274,8 @@ jobs:
       - quality
       - security-audit
       - test
+      - frontend
+      - core
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.GCP_ENABLED == 'true'
 
     permissions:
@@ -359,6 +430,8 @@ jobs:
       - quality
       - security-audit
       - test
+      - frontend
+      - core
       - build
       - scan
       - deploy-staging

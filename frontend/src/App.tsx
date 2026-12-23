@@ -21,7 +21,7 @@ interface Event {
   type: string
   agent_id: number
   pos: [number, number, number]
-  data?: Record<string, any>
+  data?: Record<string, unknown>
 }
 
 interface SensorData {
@@ -93,9 +93,16 @@ function App() {
     cameraModeRef.current = cameraMode
   }, [cameraMode])
 
+  // The click handler is made once, on mount, so it reads the selection here
+  const selectedAgentIdsRef = useRef(selectedAgentIds)
+  useEffect(() => {
+    selectedAgentIdsRef.current = selectedAgentIds
+  }, [selectedAgentIds])
+
   // Initialize Three.js scene (mount once)
   useEffect(() => {
-    if (!canvasRef.current) return
+    const canvas = canvasRef.current
+    if (!canvas) return
 
     const width = canvasRef.current.clientWidth
     const height = canvasRef.current.clientHeight
@@ -198,7 +205,6 @@ function App() {
     const handleCanvasClick = (e: MouseEvent) => {
       if (!(cameraRef.current && sceneRef.current)) return
 
-      const canvas = canvasRef.current!
       const rect = canvas.getBoundingClientRect()
       const x = ((e.clientX - rect.left) / rect.width) * 2 - 1
       const y = -((e.clientY - rect.top) / rect.height) * 2 + 1
@@ -215,15 +221,13 @@ function App() {
 
         if (e.shiftKey || e.ctrlKey || e.metaKey) {
           // Multi-select: toggle membership
-          if (selectedAgentIds.has(clickedAgentId)) {
-            selectedAgentIds.delete(clickedAgentId)
-          } else {
-            selectedAgentIds.add(clickedAgentId)
-          }
-          setSelectedAgentIds(new Set(selectedAgentIds))
+          const next = new Set(selectedAgentIdsRef.current)
+          if (!next.delete(clickedAgentId)) next.add(clickedAgentId)
+          setSelectedAgentIds(next)
         } else {
           // Single select: replace or clear
-          if (selectedAgentIds.size === 1 && selectedAgentIds.has(clickedAgentId)) {
+          const selected = selectedAgentIdsRef.current
+          if (selected.size === 1 && selected.has(clickedAgentId)) {
             setSelectedAgentIds(new Set())
             setPrimarySelectedAgent(null)
           } else {
@@ -241,7 +245,7 @@ function App() {
     window.addEventListener('keydown', handleKeyDown)
     window.addEventListener('keyup', handleKeyUp)
     window.addEventListener('resize', handleResize)
-    canvasRef.current.addEventListener('click', handleCanvasClick)
+    canvas.addEventListener('click', handleCanvasClick)
 
     const cameraUpdateInterval = setInterval(updateFreeCamera, 16)
 
@@ -249,7 +253,7 @@ function App() {
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('keyup', handleKeyUp)
       window.removeEventListener('resize', handleResize)
-      canvasRef.current?.removeEventListener('click', handleCanvasClick)
+      canvas.removeEventListener('click', handleCanvasClick)
       clearInterval(cameraUpdateInterval)
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current)
@@ -433,6 +437,9 @@ function App() {
         }
       }
     })
+    // Trajectories shown or hidden are drawn with the next frame. Depending on
+    // the switch would add this frame's events to the log a second time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [frame])
 
   const handlePlayPause = () => {
@@ -503,7 +510,7 @@ function App() {
             <div className="sensor-panel-wrapper">
               <SensorPanel
                 agentId={primarySelectedAgent}
-                sensorData={frame?.sensors?.[primarySelectedAgent] || null}
+                sensorData={(frame as WorldFrame | null)?.sensors?.[primarySelectedAgent] || null}
               />
             </div>
           )}

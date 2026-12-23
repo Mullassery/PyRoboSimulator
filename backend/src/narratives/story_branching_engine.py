@@ -124,10 +124,16 @@ class StoryBranchingEngine:
     - Multi-path exploration (parallel story threads)
     """
 
-    def __init__(self):
-        """Initialize branching engine."""
+    def __init__(self, seed: Optional[int] = None):
+        """Initialize branching engine.
+
+        Args:
+            seed: Same seed, same probabilistic choices; different every time
+                unless given
+        """
+        self._random = random.Random(seed)
         self._conditions: Dict[str, BranchCondition] = {}
-        self._branch_points: Dict[str, Dict[str, List[BranchPath]]] = {}
+        self._branch_points: Dict[str, Dict[str, Any]] = {}
         self._decisions_made: List[BranchingDecision] = []
         self._active_paths: Set[str] = set()
 
@@ -252,7 +258,7 @@ class StoryBranchingEngine:
             return paths[0]
 
         # Select using weighted random
-        rand_val = random.uniform(0, total_prob)
+        rand_val = self._random.uniform(0, total_prob)
         cumulative = 0.0
 
         for path in paths:

@@ -68,6 +68,15 @@ class Agent:
         self.trajectory: list = []  # List of (x, y) positions over time
         self._prev_reached_goal: bool = False  # Track previous goal state for edge detection
         self._prev_depth_map: Optional[np.ndarray] = None  # For temporal filtering
+        self.seed_noise(0)
+
+    def seed_noise(self, seed: int) -> None:
+        """Make this agent's sensor noise repeatable, and its own.
+
+        It does not come from numpy's global state, which anything else in the
+        process could advance or reseed.
+        """
+        self._noise = np.random.default_rng((seed, self.id))
 
     def generate_lidar_cloud(
         self,
@@ -253,7 +262,7 @@ class Agent:
         # 2. Range-based Gaussian noise (higher at far ranges)
         # Noise increases with distance (1% of range), vectorized
         noise_sigma = result * 0.01
-        noise = np.random.normal(0, 1, result.shape).astype(np.float32)
+        noise = self._noise.normal(0, 1, result.shape).astype(np.float32)
         result = result + noise * noise_sigma
 
         # 3. Clip to valid range after noise
@@ -273,7 +282,7 @@ class Agent:
         edge_mask = gradient_mag > edge_threshold
 
         if np.any(edge_mask):
-            edge_noise = np.random.normal(0, max_range * 0.02, result.shape)
+            edge_noise = self._noise.normal(0, max_range * 0.02, result.shape)
             result[edge_mask] = np.clip(
                 result[edge_mask] + edge_noise[edge_mask], min_range, max_range
             )
@@ -353,7 +362,7 @@ class Agent:
         # 1. ISO-based Gaussian noise (higher ISO = more noise)
         iso_noise_map = {100: 3.0, 400: 8.0, 1600: 20.0, 3200: 45.0}
         noise_sigma = iso_noise_map.get(iso, 3.0)
-        result = add_gaussian_noise(result, noise_sigma, 0, 255)
+        result = add_gaussian_noise(result, noise_sigma, 0, 255, rng=self._noise)
 
         # 2. Lens distortion (slight barrel distortion)
         result = apply_radial_distortion(result, k1=0.05, k2=0.01)
@@ -486,11 +495,11 @@ class Agent:
 
         # 4. Calibration error (±2°C uncertainty)
         if calibration_error > 0:
-            calib_offset = np.random.normal(0, calibration_error, result.shape)
+            calib_offset = self._noise.normal(0, calibration_error, result.shape)
             result = np.clip(result + calib_offset, min_temp, max_temp)
 
         # 5. Sensor noise (thermal sensor noise, ~0.2°C)
-        thermal_noise = np.random.normal(0, 0.2, result.shape)
+        thermal_noise = self._noise.normal(0, 0.2, result.shape)
         result = np.clip(result + thermal_noise, min_temp, max_temp)
 
         return result
@@ -621,6 +630,7 @@ class SimulationEngine:
         timestep: float = 0.016,
         world_bounds: tuple[float, float, float, float] = (0, 1000, 0, 1000),
         num_obstacles: int = 10,
+        seed: int = 42,
     ):
         """Initialize simulation.
 
@@ -630,13 +640,24 @@ class SimulationEngine:
             timestep: Physics timestep (seconds)
             world_bounds: (x_min, x_max, y_min, y_max)
             num_obstacles: Number of obstacles to generate
+            seed: Same seed, same world, same sensor noise
         """
+        if seed < 0:
+            raise ValueError("seed must not be negative")
+        self.seed = seed
         self.num_agents = num_agents
         self.duration = duration
         self.timestep = timestep
         self.x_min, self.x_max, self.y_min, self.y_max = world_bounds
         self.num_obstacles = num_obstacles
+        self.reset()
 
+    def reset(self, seed: Optional[int] = None) -> None:
+        """Back to the start: the same world again, or the one of another seed."""
+        if seed is not None:
+            if seed < 0:
+                raise ValueError("seed must not be negative")
+            self.seed = seed
         self.current_time = 0.0
         self.step_count = 0
         self.agents: dict[int, Agent] = {}
@@ -654,11 +675,12 @@ class SimulationEngine:
 
     def _spawn_agents(self) -> None:
         """Spawn agents randomly in world."""
-        np.random.seed(42)  # Deterministic for testing
+        # The older generator, so that seed 42 is the world this always made.
+        rng = np.random.RandomState(self.seed)
 
         for i in range(self.num_agents):
-            x = np.random.uniform(self.x_min, self.x_max)
-            y = np.random.uniform(self.y_min, self.y_max)
+            x = rng.uniform(self.x_min, self.x_max)
+            y = rng.uniform(self.y_min, self.y_max)
 
             agent = Agent(
                 id=i,
@@ -668,22 +690,23 @@ class SimulationEngine:
             )
 
             # Assign random goal
-            goal_x = np.random.uniform(self.x_min, self.x_max)
-            goal_y = np.random.uniform(self.y_min, self.y_max)
+            goal_x = rng.uniform(self.x_min, self.x_max)
+            goal_y = rng.uniform(self.y_min, self.y_max)
             agent.goal = Vector3(goal_x, goal_y, 0)
+            agent.seed_noise(self.seed)
 
             self.agents[i] = agent
 
     def _spawn_obstacles(self) -> None:
         """Generate obstacles in world."""
-        np.random.seed(42)
+        rng = np.random.RandomState(self.seed)
 
         for i in range(self.num_obstacles):
-            x = np.random.uniform(self.x_min + 50, self.x_max - 50)
-            y = np.random.uniform(self.y_min + 50, self.y_max - 50)
+            x = rng.uniform(self.x_min + 50, self.x_max - 50)
+            y = rng.uniform(self.y_min + 50, self.y_max - 50)
 
-            width = np.random.uniform(20, 80)
-            height = np.random.uniform(20, 80)
+            width = rng.uniform(20, 80)
+            height = rng.uniform(20, 80)
 
             obstacle = {
                 "id": i,

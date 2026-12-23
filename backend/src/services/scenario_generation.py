@@ -76,8 +76,14 @@ class GeneratedScenario:
 class AdvancedScenarioGenerator:
     """Advanced scenario generation with curriculum learning."""
 
-    def __init__(self):
-        """Initialize generator."""
+    def __init__(self, seed: Optional[int] = None):
+        """Initialize generator.
+
+        Args:
+            seed: Same seed and same calls, same scenarios; different every
+                time unless given
+        """
+        self._random = random.Random(seed)
         self.scenario_counter = 0
         self.generated_scenarios: List[GeneratedScenario] = []
         self.curriculum_lessons: Dict[str, CurriculumLesson] = {}
@@ -150,16 +156,18 @@ class AdvancedScenarioGenerator:
 
         for i in range(lesson.scenario_count):
             # Select difficulty within lesson range
-            difficulty = random.uniform(lesson.difficulty_range[0], lesson.difficulty_range[1])
+            difficulty = self._random.uniform(
+                lesson.difficulty_range[0], lesson.difficulty_range[1]
+            )
 
             # Select environment based on weights
-            environment = random.choices(
+            environment = self._random.choices(
                 list(lesson.environment_weights.keys()),
                 weights=list(lesson.environment_weights.values()),
             )[0]
 
             # Select region based on weights
-            region = random.choices(
+            region = self._random.choices(
                 list(lesson.region_weights.keys()),
                 weights=list(lesson.region_weights.values()),
             )[0]
@@ -228,20 +236,20 @@ class AdvancedScenarioGenerator:
 
         for _ in range(count):
             # Select difficulty
-            difficulty_level = random.choices(
+            difficulty_level = self._random.choices(
                 list(difficulty_distribution.keys()),
                 weights=list(difficulty_distribution.values()),
             )[0]
             difficulty = difficulty_level.value
 
             # Select environment
-            environment = random.choices(
+            environment = self._random.choices(
                 list(environment_distribution.keys()),
                 weights=list(environment_distribution.values()),
             )[0]
 
             # Select region
-            region = random.choices(
+            region = self._random.choices(
                 list(region_distribution.keys()),
                 weights=list(region_distribution.values()),
             )[0]
@@ -311,9 +319,9 @@ class AdvancedScenarioGenerator:
 
         # Generate components
         weather = self._select_weather(region, difficulty)
-        time_of_day = random.choice(["morning", "afternoon", "evening", "night"])
-        day_of_week = random.choice(["weekday", "weekend"])
-        season = random.choice(["spring", "summer", "fall", "winter"])
+        time_of_day = self._random.choice(["morning", "afternoon", "evening", "night"])
+        day_of_week = self._random.choice(["weekday", "weekend"])
+        season = self._random.choice(["spring", "summer", "fall", "winter"])
 
         # Density multipliers based on time/day
         time_mult = {"morning": 1.5, "afternoon": 0.8, "evening": 1.3, "night": 0.3}.get(
@@ -325,7 +333,7 @@ class AdvancedScenarioGenerator:
         vehicle_density = 0.1 * time_mult * day_mult * difficulty
 
         # Sensor degradation
-        sensor_degradation = random.uniform(0, difficulty * 0.5)
+        sensor_degradation = self._random.uniform(0, difficulty * 0.5)
 
         # Generate violations and failures
         active_violations = self._generate_violations(scenario_class, violation_probability)
@@ -382,11 +390,11 @@ class AdvancedScenarioGenerator:
         # Harder difficulties favor worse weather
         if difficulty > 0.7:
             # Prefer more challenging weather
-            return random.choice(
+            return self._random.choice(
                 weather_options[1:] if len(weather_options) > 1 else weather_options
             )
 
-        return random.choice(weather_options)
+        return self._random.choice(weather_options)
 
     def _generate_violations(
         self, scenario_class: ScenarioClass, violation_probability: float
@@ -421,7 +429,7 @@ class AdvancedScenarioGenerator:
         multiplier = class_multiplier[scenario_class]
 
         for violation_type in violation_types:
-            if random.random() < violation_probability * multiplier:
+            if self._random.random() < violation_probability * multiplier:
                 violations.append(violation_type)
 
         return violations
@@ -459,7 +467,7 @@ class AdvancedScenarioGenerator:
         multiplier = class_multiplier[scenario_class]
 
         for event_type in rare_event_types:
-            if random.random() < rare_event_probability * multiplier:
+            if self._random.random() < rare_event_probability * multiplier:
                 events.append(event_type)
 
         return events
@@ -502,7 +510,7 @@ class AdvancedScenarioGenerator:
         base_reliability = region_reliability.get(region, 0.85)
 
         for failure_type in failure_types:
-            if random.random() > base_reliability * (1 - multiplier):
+            if self._random.random() > base_reliability * (1 - multiplier):
                 failures.append(failure_type)
 
         return failures

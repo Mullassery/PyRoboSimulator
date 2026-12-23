@@ -2,6 +2,8 @@
 
 import time
 
+import numpy as np
+
 from src.services.environment_expectations import (
     EnvironmentProfile,
     EnvironmentType,
@@ -177,12 +179,12 @@ class TestExpectationEngine:
 
     def test_engine_creation(self):
         """Test creating engine."""
-        engine = ExpectationEngine()
+        engine = ExpectationEngine(np.random.default_rng(42))
         assert len(engine.active_expectations) == 0
 
     def test_add_expectation(self):
         """Test adding expectations."""
-        engine = ExpectationEngine()
+        engine = ExpectationEngine(np.random.default_rng(42))
 
         exp = Expectation(
             id="exp_1",
@@ -202,7 +204,7 @@ class TestExpectationEngine:
 
     def test_evaluate_expectation_satisfied(self):
         """Test evaluating satisfied expectation."""
-        engine = ExpectationEngine()
+        engine = ExpectationEngine(np.random.default_rng(42))
 
         exp = Expectation(
             id="exp_1",
@@ -230,7 +232,7 @@ class TestExpectationEngine:
 
     def test_evaluate_expectation_violated(self):
         """Test evaluating violated expectation."""
-        engine = ExpectationEngine()
+        engine = ExpectationEngine(np.random.default_rng(42))
 
         exp = Expectation(
             id="exp_1",
@@ -258,7 +260,7 @@ class TestExpectationEngine:
 
     def test_get_violation_report(self):
         """Test getting violation report."""
-        engine = ExpectationEngine()
+        engine = ExpectationEngine(np.random.default_rng(42))
 
         exp = Expectation(
             id="exp_1",
@@ -405,14 +407,14 @@ class TestExpectationValidator:
 
     def test_create_validator(self):
         """Test creating validator."""
-        engine = ExpectationEngine()
+        engine = ExpectationEngine(np.random.default_rng(42))
         validator = ExpectationValidator(engine)
 
         assert validator.expectation_engine == engine
 
     def test_validate_robot_action(self):
         """Test validating robot action."""
-        engine = ExpectationEngine()
+        engine = ExpectationEngine(np.random.default_rng(42))
         validator = ExpectationValidator(engine)
 
         result = validator.validate_robot_action(
@@ -427,7 +429,7 @@ class TestExpectationValidator:
 
     def test_validate_robot_action_failure(self):
         """Test validation failure."""
-        engine = ExpectationEngine()
+        engine = ExpectationEngine(np.random.default_rng(42))
         validator = ExpectationValidator(engine)
 
         result = validator.validate_robot_action(
@@ -442,7 +444,7 @@ class TestExpectationValidator:
 
     def test_get_validation_report(self):
         """Test getting validation report."""
-        engine = ExpectationEngine()
+        engine = ExpectationEngine(np.random.default_rng(42))
         validator = ExpectationValidator(engine)
 
         # Validate multiple actions
@@ -483,7 +485,7 @@ class TestEnvironmentExpectationIntegration:
         env_profile.expectations.append(exp1)
 
         # Create engine and add expectation
-        engine = ExpectationEngine()
+        engine = ExpectationEngine(np.random.default_rng(42))
         engine.add_expectation(exp1)
 
         # Create violation simulator
@@ -504,7 +506,7 @@ class TestEnvironmentExpectationIntegration:
 
     def test_multi_expectation_scenario(self):
         """Test scenario with multiple expectation types."""
-        engine = ExpectationEngine()
+        engine = ExpectationEngine(np.random.default_rng(42))
 
         expectations = [
             Expectation(

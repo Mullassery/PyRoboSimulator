@@ -38,8 +38,8 @@ impl StorageEngine {
         let prefix = format!("{world_id}\0");
         let mut events = Vec::new();
         for item in self.db.prefix_iterator(prefix.as_bytes()) {
-            let (key, value) = item
-                .map_err(|e| PyRuntimeError::new_err(format!("failed to read event: {e}")))?;
+            let (key, value) =
+                item.map_err(|e| PyRuntimeError::new_err(format!("failed to read event: {e}")))?;
             // RocksDB's prefix_iterator (without a configured prefix extractor)
             // can run past the end of the matching keyspace; stop explicitly.
             if !key.starts_with(prefix.as_bytes()) {
@@ -75,9 +75,15 @@ mod tests {
         let path = temp_db_path("roundtrip");
         let storage = StorageEngine::new(&path).expect("real RocksDB should open");
 
-        storage.save_event("world-a", "spawned agent-1".to_string()).unwrap();
-        storage.save_event("world-a", "spawned agent-2".to_string()).unwrap();
-        storage.save_event("world-a", "agent-1 collided".to_string()).unwrap();
+        storage
+            .save_event("world-a", "spawned agent-1".to_string())
+            .unwrap();
+        storage
+            .save_event("world-a", "spawned agent-2".to_string())
+            .unwrap();
+        storage
+            .save_event("world-a", "agent-1 collided".to_string())
+            .unwrap();
 
         let history = storage.load_world_history("world-a").unwrap();
         assert_eq!(
@@ -97,11 +103,21 @@ mod tests {
         let path = temp_db_path("scoped");
         let storage = StorageEngine::new(&path).expect("real RocksDB should open");
 
-        storage.save_event("world-a", "event-a".to_string()).unwrap();
-        storage.save_event("world-b", "event-b".to_string()).unwrap();
+        storage
+            .save_event("world-a", "event-a".to_string())
+            .unwrap();
+        storage
+            .save_event("world-b", "event-b".to_string())
+            .unwrap();
 
-        assert_eq!(storage.load_world_history("world-a").unwrap(), vec!["event-a".to_string()]);
-        assert_eq!(storage.load_world_history("world-b").unwrap(), vec!["event-b".to_string()]);
+        assert_eq!(
+            storage.load_world_history("world-a").unwrap(),
+            vec!["event-a".to_string()]
+        );
+        assert_eq!(
+            storage.load_world_history("world-b").unwrap(),
+            vec!["event-b".to_string()]
+        );
 
         let _ = std::fs::remove_dir_all(&path);
     }
@@ -111,7 +127,10 @@ mod tests {
         let path = temp_db_path("unknown");
         let storage = StorageEngine::new(&path).expect("real RocksDB should open");
 
-        assert_eq!(storage.load_world_history("no-such-world").unwrap(), Vec::<String>::new());
+        assert_eq!(
+            storage.load_world_history("no-such-world").unwrap(),
+            Vec::<String>::new()
+        );
 
         let _ = std::fs::remove_dir_all(&path);
     }
@@ -121,7 +140,9 @@ mod tests {
         let path = temp_db_path("persist");
         {
             let storage = StorageEngine::new(&path).expect("real RocksDB should open");
-            storage.save_event("world-a", "durable-event".to_string()).unwrap();
+            storage
+                .save_event("world-a", "durable-event".to_string())
+                .unwrap();
         }
         {
             let reopened = StorageEngine::new(&path).expect("real RocksDB should reopen");

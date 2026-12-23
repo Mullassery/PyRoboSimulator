@@ -5,7 +5,7 @@ interface Event {
   type: string
   agent_id: number
   pos: [number, number, number]
-  data?: Record<string, any>
+  data?: Record<string, unknown>
 }
 
 interface EventLogProps {
