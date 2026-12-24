@@ -178,7 +178,7 @@ differ every time. Scenario manifests carry their own seed.
 
 ## Project status
 
-**Beta** (Development Status 4), source version **0.14.0**. The Rust core (`World`/`Agent`/`StorageEngine`, real gravity, integration, collision detection, RocksDB storage) and the MuJoCo backend are implemented and unit-tested; The REST service is beta too, and keeps everything in memory. Still alpha: the Isaac Sim and SANA-WM adapters, never run on real hardware, and the browser viewer, which gets no frames yet. Gazebo is a stub that fails fast. CI runs the backend suite (1,000+ tests), the Rust core, the Python package and the frontend (lint, types, tests, build). Strict `mypy` still lists 602 errors in the backend; CI fails on any new one. See [docs/internal/ROADMAP_HONEST.md](docs/internal/ROADMAP_HONEST.md).
+**Beta** (Development Status 4), source version **0.14.1**. The Rust core (`World`/`Agent`/`StorageEngine`, real gravity, integration, collision detection, RocksDB storage) and the MuJoCo backend are implemented and unit-tested; The REST service is beta too, and keeps everything in memory. Still alpha: the Isaac Sim and SANA-WM adapters, never run on real hardware, and the browser viewer, which gets no frames yet. Gazebo is a stub that fails fast. CI runs the backend suite (1,000+ tests), the Rust core, the Python package and the frontend (lint, types, tests, build). Strict `mypy` still lists 602 errors in the backend; CI fails on any new one. See [docs/internal/ROADMAP_HONEST.md](docs/internal/ROADMAP_HONEST.md).
 
 ## What is tested
 
@@ -352,7 +352,7 @@ Canonical facts for automated tooling and coding agents:
 | Isaac Sim | Adapter, never run on real hardware; fails fast without it |
 | Gazebo | **Stub**, fails fast |
 | SANA-WM | Adapter, never run on real hardware |
-| Version | `0.14.0` |
+| Version | `0.14.1` |
 
 Agent-friendly docs: [docs/internal/ROADMAP_HONEST.md](docs/internal/ROADMAP_HONEST.md), [backend/README.md](backend/README.md), [VISION.md](VISION.md), [backend/docs/](backend/docs/).
 

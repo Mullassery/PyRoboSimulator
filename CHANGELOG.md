@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-25
+
+The first published release with the changes under 0.14.0, which never reached PyPI.
+
+### Fixed
+
+- The source distribution builds. The root crate pointed at sources in a nested
+  crate, which current maturin leaves out.
+
+### Changed
+
+- The core no longer compiles Redis, Tokio and Bevy ECS, which it never used.
+
 ## [0.14.0] - 2026-12-24
 
 ### Fixed
