@@ -3,7 +3,9 @@ requires = ["setuptools>=83.0.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "pyrobosimulator"
+# Not "pyrobosimulator": that is the Rust core, and pip would remove one to
+# install the other.
+name = "pyrobosimulator-backend"
 version = "0.10.0"
 description = "AI-native world simulation platform for robots and autonomous systems"
 readme = "README.md"

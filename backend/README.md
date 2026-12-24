@@ -91,7 +91,7 @@ flake8 src/ tests/
 pylint src/ tests/
 
 # Type check
-mypy src/
+python scripts/mypy_ratchet.py   # fails on new type errors
 
 # Security scan
 bandit -r src/

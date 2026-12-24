@@ -86,6 +86,14 @@ bottom), not by reading old docs and trusting them.
 
 ## Documented, not fixed — needs a dedicated follow-up session
 
+> **Update, 2026-12-23.** The backend suite is green (1,027 passed, 3 skipped with
+> every extra installed). CI covers the Rust core, the Python package and the
+> frontend, whose lint works. Strict mypy has 602 errors and CI fails on new ones.
+> Synthetic sensors are seeded. Still open: simulations and users are kept in memory,
+> the viewer gets no frames, there is no benchmark, and the deploy jobs wait for a
+> decision (they only run when `GCP_ENABLED` is set). Items 1 to 5 below, and any other, that say otherwise
+> are history.
+
 1. **mypy: 546 errors across 58 files** (`mypy src/`, strict mode). Not
    individually triaged. `continue-on-error: true` in CI
    (`.github/workflows/ci-cd.yaml`), so this doesn't block merges but also

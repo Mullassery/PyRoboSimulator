@@ -73,7 +73,7 @@ pytest -v
 black src tests
 isort src tests
 flake8 src tests
-mypy src
+python scripts/mypy_ratchet.py   # in backend/: fails on new type errors
 bandit -r src
 ```
 

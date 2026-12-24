@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 
 interface ControlCommand {
   type: string
-  payload: Record<string, any>
+  payload: Record<string, unknown>
 }
 
 export function useWebSocket(simulationId: string) {
   const wsRef = useRef<WebSocket | null>(null)
-  const [frame, setFrame] = useState<any>(null)
+  const [frame, setFrame] = useState<unknown>(null)
   const [isConnected, setIsConnected] = useState(false)
 
   useEffect(() => {
@@ -67,7 +67,7 @@ export function useWebSocket(simulationId: string) {
 }
 
 // Simple MessagePack decoder
-function unpackMessagePack(buffer: ArrayBuffer): any {
+function unpackMessagePack(buffer: ArrayBuffer): unknown {
   const view = new DataView(buffer)
   const decoder = new TextDecoder()
   let offset = 0
@@ -78,7 +78,7 @@ function unpackMessagePack(buffer: ArrayBuffer): any {
     return result
   }
 
-  function readArray(n: number): any[] {
+  function readArray(n: number): unknown[] {
     const arr = []
     for (let i = 0; i < n; i++) {
       arr.push(unpack())
@@ -86,17 +86,17 @@ function unpackMessagePack(buffer: ArrayBuffer): any {
     return arr
   }
 
-  function readMap(n: number): Record<string, any> {
-    const obj: Record<string, any> = {}
+  function readMap(n: number): Record<string, unknown> {
+    const obj: Record<string, unknown> = {}
     for (let i = 0; i < n; i++) {
-      const key = unpack()
+      const key = String(unpack())
       const value = unpack()
       obj[key] = value
     }
     return obj
   }
 
-  function unpack(): any {
+  function unpack(): unknown {
     const byte = view.getUint8(offset)
     offset += 1
 

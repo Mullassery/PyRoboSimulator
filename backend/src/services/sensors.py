@@ -1,7 +1,12 @@
-"""Sensor simulation implementations (RGB, Depth, Lidar, Thermal)."""
+"""Placeholder sensors: readings of the right shape and range, about nothing.
+
+Black images and random distances, for trying out code that takes sensor data.
+Nothing here looks at a world. See ``simulators.mujoco_backend`` for sensors
+that do, and ``simulation_engine.Agent`` for the synthetic ones of the API.
+"""
 
 from dataclasses import dataclass
-from typing import List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -70,6 +75,7 @@ class RGBSensor:
         """
         self.config = config
         self.frame_count = 0
+        self._rng = np.random.default_rng((config.agent_id, len(config.sensor_id)))
 
     def capture_frame(self) -> bytes:
         """Capture RGB frame from camera.
@@ -116,6 +122,7 @@ class DepthSensor:
         """
         self.config = config
         self.frame_count = 0
+        self._rng = np.random.default_rng((config.agent_id, len(config.sensor_id)))
 
     def capture_depth_map(self) -> np.ndarray:
         """Capture depth map.
@@ -124,12 +131,11 @@ class DepthSensor:
             Depth map as float32 array (normalized 0-1, or raw meters)
         """
         # Depth values normalized to 0-1 range
-        depth_map = np.random.uniform(
+        depth_map = self._rng.uniform(
             0,
             1,
             size=(self.config.height, self.config.width),
-            dtype=np.float32,
-        )
+        ).astype(np.float32)
         self.frame_count += 1
         return depth_map
 
@@ -145,7 +151,7 @@ class DepthSensor:
         """
         # Return depth in meters (0 to max_range)
         # In real implementation, query depth map or physics
-        return np.random.uniform(0, self.config.max_range)
+        return float(self._rng.uniform(0, self.config.max_range))
 
     def set_range(self, min_range: float, max_range: float) -> None:
         """Set depth range.
@@ -169,6 +175,7 @@ class LidarSensor:
         """
         self.config = config
         self.frame_count = 0
+        self._rng = np.random.default_rng((config.agent_id, len(config.sensor_id)))
 
     def capture_point_cloud(self) -> List[Tuple[float, float, float]]:
         """Capture point cloud scan.
@@ -176,7 +183,6 @@ class LidarSensor:
         Returns:
             List of (x, y, z) points in meters
         """
-        self.config.num_rays_horizontal * self.config.num_layers_vertical
         points = []
 
         for layer in range(self.config.num_layers_vertical):
@@ -193,7 +199,7 @@ class LidarSensor:
                 ) * self.config.fov_horizontal
 
                 # Random distance for demo
-                distance = np.random.uniform(0, self.config.max_range)
+                distance = self._rng.uniform(0, self.config.max_range)
 
                 # Convert spherical to cartesian
                 vert_rad = np.radians(vertical_angle)
@@ -219,8 +225,8 @@ class LidarSensor:
             (distance, hit) tuple where distance is in meters
         """
         # Simulate raycast
-        hit = np.random.random() > 0.3  # 70% hit probability
-        distance = np.random.uniform(0, self.config.max_range) if hit else self.config.max_range
+        hit = self._rng.random() > 0.3  # 70% hit probability
+        distance = self._rng.uniform(0, self.config.max_range) if hit else self.config.max_range
         return (distance, hit)
 
     def set_fov(self, horizontal: float, vertical: float) -> None:
@@ -245,6 +251,7 @@ class ThermalSensor:
         """
         self.config = config
         self.frame_count = 0
+        self._rng = np.random.default_rng((config.agent_id, len(config.sensor_id)))
 
     def capture_thermal_image(self) -> np.ndarray:
         """Capture thermal image.
@@ -253,12 +260,11 @@ class ThermalSensor:
             Thermal image as float32 array (temperature in Celsius)
         """
         # Random temperature values in range
-        thermal_image = np.random.uniform(
+        thermal_image = self._rng.uniform(
             self.config.min_temp,
             self.config.max_temp,
             size=(self.config.height, self.config.width),
-            dtype=np.float32,
-        )
+        ).astype(np.float32)
         self.frame_count += 1
         return thermal_image
 
@@ -272,7 +278,7 @@ class ThermalSensor:
         Returns:
             Temperature in Celsius
         """
-        return np.random.uniform(self.config.min_temp, self.config.max_temp)
+        return float(self._rng.uniform(self.config.min_temp, self.config.max_temp))
 
     def set_temperature_range(self, min_temp: float, max_temp: float) -> None:
         """Set temperature range.
@@ -295,12 +301,12 @@ class SensorManager:
             agent_id: Agent ID
         """
         self.agent_id = agent_id
-        self.rgb_sensor: RGBSensor = None
-        self.depth_sensor: DepthSensor = None
-        self.lidar_sensor: LidarSensor = None
-        self.thermal_sensor: ThermalSensor = None
+        self.rgb_sensor: Optional[RGBSensor] = None
+        self.depth_sensor: Optional[DepthSensor] = None
+        self.lidar_sensor: Optional[LidarSensor] = None
+        self.thermal_sensor: Optional[ThermalSensor] = None
 
-    def add_rgb_sensor(self, config: RGBConfig = None) -> RGBSensor:
+    def add_rgb_sensor(self, config: Optional[RGBConfig] = None) -> RGBSensor:
         """Add RGB camera.
 
         Args:
@@ -314,7 +320,7 @@ class SensorManager:
         self.rgb_sensor = RGBSensor(config)
         return self.rgb_sensor
 
-    def add_depth_sensor(self, config: DepthConfig = None) -> DepthSensor:
+    def add_depth_sensor(self, config: Optional[DepthConfig] = None) -> DepthSensor:
         """Add depth camera.
 
         Args:
@@ -328,7 +334,7 @@ class SensorManager:
         self.depth_sensor = DepthSensor(config)
         return self.depth_sensor
 
-    def add_lidar_sensor(self, config: LidarConfig = None) -> LidarSensor:
+    def add_lidar_sensor(self, config: Optional[LidarConfig] = None) -> LidarSensor:
         """Add lidar.
 
         Args:
@@ -342,7 +348,7 @@ class SensorManager:
         self.lidar_sensor = LidarSensor(config)
         return self.lidar_sensor
 
-    def add_thermal_sensor(self, config: ThermalConfig = None) -> ThermalSensor:
+    def add_thermal_sensor(self, config: Optional[ThermalConfig] = None) -> ThermalSensor:
         """Add thermal camera.
 
         Args:
@@ -360,13 +366,13 @@ class SensorManager:
         self.thermal_sensor = ThermalSensor(config)
         return self.thermal_sensor
 
-    def get_all_sensor_readings(self) -> dict:
+    def get_all_sensor_readings(self) -> Dict[str, Any]:
         """Get readings from all installed sensors.
 
         Returns:
             Dictionary with sensor readings
         """
-        readings = {
+        readings: Dict[str, Any] = {
             "agent_id": self.agent_id,
             "timestamp": None,  # Would be filled by UE5
         }

@@ -3,9 +3,14 @@ Realistic sensor noise and distortion models for simulation accuracy.
 """
 
 from dataclasses import dataclass
-from typing import Tuple
+from typing import Any, Optional, Tuple
 
 import numpy as np
+
+
+def _source(rng: Optional[np.random.Generator]) -> Any:
+    """The given generator, or numpy's global state, which np.random.seed() sets."""
+    return np.random if rng is None else rng
 
 
 @dataclass
@@ -22,7 +27,9 @@ class NoiseParameters:
 class GaussianNoiseGenerator:
     """Generate Gaussian noise with optional bias."""
 
-    def __init__(self, mean: float = 0.0, std_dev: float = 1.0):
+    def __init__(
+        self, mean: float = 0.0, std_dev: float = 1.0, rng: Optional[np.random.Generator] = None
+    ):
         """Initialize noise generator.
 
         Args:
@@ -31,6 +38,7 @@ class GaussianNoiseGenerator:
         """
         self.mean = mean
         self.std_dev = std_dev
+        self._rng = _source(rng)
 
     def generate(self, shape: Tuple) -> np.ndarray:
         """Generate Gaussian noise.
@@ -41,7 +49,7 @@ class GaussianNoiseGenerator:
         Returns:
             Noise array
         """
-        return np.random.normal(self.mean, self.std_dev, shape)
+        return self._rng.normal(self.mean, self.std_dev, shape)
 
     def apply(self, data: np.ndarray, clip: bool = False) -> np.ndarray:
         """Apply noise to data.
@@ -77,7 +85,7 @@ class PoissonNoiseGenerator:
     noise.
     """
 
-    def __init__(self, gain: float = 1.0):
+    def __init__(self, gain: float = 1.0, rng: Optional[np.random.Generator] = None):
         """Initialize the Poisson noise generator.
 
         Args:
@@ -89,6 +97,7 @@ class PoissonNoiseGenerator:
         if gain <= 0:
             raise ValueError("gain must be positive")
         self.gain = gain
+        self._rng = _source(rng)
 
     def generate(self, lam: np.ndarray) -> np.ndarray:
         """Sample Poisson noise for the given signal.
@@ -100,7 +109,7 @@ class PoissonNoiseGenerator:
             Sampled noisy signal, same shape as ``lam``
         """
         lam = np.clip(np.asarray(lam, dtype=np.float64), 0, None) * self.gain
-        return np.random.poisson(lam) / self.gain
+        return self._rng.poisson(lam) / self.gain
 
     def apply(
         self,
@@ -217,13 +226,14 @@ class DepthSensorNoise:
 class LidarSimulator:
     """Realistic Lidar simulator with multipath and rain effects."""
 
-    def __init__(self, num_channels: int = 16):
+    def __init__(self, num_channels: int = 16, rng: Optional[np.random.Generator] = None):
         """Initialize Lidar simulator.
 
         Args:
             num_channels: Number of Lidar channels (16, 32, 64)
         """
         self.num_channels = num_channels
+        self._rng = _source(rng)
         self.max_range = 120.0  # meters
 
     def apply_multipath_error(self, ranges: np.ndarray) -> np.ndarray:
@@ -238,10 +248,10 @@ class LidarSimulator:
         multipath_probability = 0.05  # 5% of points affected
 
         # Randomly select points with multipath error
-        mask = np.random.random(ranges.shape) < multipath_probability
+        mask = self._rng.random(ranges.shape) < multipath_probability
 
         # Add multipath error: distance appears shorter due to reflections
-        multipath_error = np.random.uniform(-0.5, -0.1, ranges.shape)
+        multipath_error = self._rng.uniform(-0.5, -0.1, ranges.shape)
         ranges_with_error = ranges.copy()
         ranges_with_error[mask] = ranges[mask] + multipath_error[mask]
 
@@ -270,12 +280,12 @@ class LidarSimulator:
         ranges_affected = ranges.copy()
 
         # Remove points (point loss)
-        loss_mask = np.random.random(ranges.shape) < point_loss_probability
+        loss_mask = self._rng.random(ranges.shape) < point_loss_probability
         ranges_affected[loss_mask] = np.inf
 
         # Add false detections (rain droplets)
-        false_mask = np.random.random(ranges.shape) < false_detection_probability
-        ranges_affected[false_mask] = np.random.uniform(1, 20, np.sum(false_mask))
+        false_mask = self._rng.random(ranges.shape) < false_detection_probability
+        ranges_affected[false_mask] = self._rng.uniform(1, 20, np.sum(false_mask))
 
         return ranges_affected
 
@@ -307,11 +317,11 @@ class LidarSimulator:
         noisy_ranges = ranges.copy()
 
         # Range noise (Gaussian)
-        range_noise = np.random.normal(0, range_noise_std, ranges.shape)
+        range_noise = self._rng.normal(0, range_noise_std, ranges.shape)
 
         # Angular noise affects effective range (small angle approximation)
         # At 10m distance, 0.01 degree error ~ 0.002m range error
-        angle_noise = np.random.normal(0, np.radians(angle_noise_std), ranges.shape)
+        angle_noise = self._rng.normal(0, np.radians(angle_noise_std), ranges.shape)
         angle_range_error = angle_noise * ranges
 
         noisy_ranges[finite_mask] = (
@@ -339,13 +349,14 @@ class ThermalEmissivityModel:
         "default": 0.90,
     }
 
-    def __init__(self, ambient_temp_c: float = 20.0):
+    def __init__(self, ambient_temp_c: float = 20.0, rng: Optional[np.random.Generator] = None):
         """Initialize thermal emissivity model.
 
         Args:
             ambient_temp_c: Ambient temperature in Celsius
         """
         self.ambient_temp_c = ambient_temp_c
+        self._rng = _source(rng)
         self.ambient_temp_k = ambient_temp_c + 273.15
 
     def get_emissivity(self, material: str) -> float:
@@ -404,7 +415,7 @@ class ThermalEmissivityModel:
         Returns:
             Noisy thermal image
         """
-        noise = np.random.normal(0, temp_noise_std_c, thermal_image.shape)
+        noise = self._rng.normal(0, temp_noise_std_c, thermal_image.shape)
         noisy = thermal_image + noise
         return noisy
 

@@ -1,6 +1,15 @@
-"""Simulation management endpoints."""
+"""Simulation management endpoints.
 
-from typing import Optional
+A started simulation runs ``SimulationEngine`` in a worker thread. Everything is
+kept in this process's memory, so it is gone after a restart.
+"""
+
+import asyncio
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from threading import Event as Flag
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -12,12 +21,85 @@ from src.models import (
     SimulationUpdate,
 )
 from src.services.auth import get_current_user_id
+from src.services.simulation_engine import SimulationEngine
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/simulations", tags=["Simulations"])
+
+TIMESTEP = 0.016
+#: The engine compares every pair of agents in every step. Beyond this a run
+#: takes more than ten minutes or so, and is refused.
+MAX_COMPARISONS = 3_000_000_000
+
+
+@dataclass
+class Run:
+    """One start of a simulation. Starting it again after a stop makes another."""
+
+    engine: Optional[SimulationEngine] = None
+    events: list[dict[str, Any]] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    steps_done: int = 0
+    stop: Flag = field(default_factory=Flag)
+    task: Optional["asyncio.Task[None]"] = None
+
 
 # In-memory storage for demo (Task #11 will use database)
 simulations_db: dict[int, dict] = {}
 next_sim_id = 1
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _steps(sim: dict[str, Any]) -> int:
+    return max(1, round(sim["duration"] / TIMESTEP))
+
+
+def _simulate(sim: dict[str, Any], run: Run) -> None:
+    """Run to the end, or until stopped. Runs in a worker thread."""
+    engine = SimulationEngine(
+        num_agents=sim["num_agents"],
+        duration=sim["duration"],
+        timestep=TIMESTEP,
+        seed=sim["seed"],
+    )
+    run.engine = engine
+    for _ in range(_steps(sim)):
+        if run.stop.is_set():
+            return
+        for event in engine.step():
+            if event.event_type != "step_complete":  # says nothing progress does not
+                run.events.append(
+                    {
+                        "id": event.id,
+                        "agent_id": event.agent_ids[0] if event.agent_ids else None,
+                        "timestamp": event.timestamp,
+                        "event_type": event.event_type,
+                        "data": {**event.data, "agent_ids": event.agent_ids},
+                    }
+                )
+        run.steps_done += 1
+
+
+async def _supervise(sim: dict[str, Any], run: Run) -> None:
+    status = SimulationStatus.COMPLETED
+    try:
+        await asyncio.get_running_loop().run_in_executor(None, _simulate, sim, run)
+    except Exception as exc:  # noqa: BLE001 - reported in the simulation's status
+        logger.exception("Simulation %s failed", sim["id"])
+        status = SimulationStatus.FAILED
+        run.errors.append(f"{type(exc).__name__}: {exc}")
+    if not run.stop.is_set():
+        sim.update(status=status, completed_at=_now(), updated_at=_now())
+
+
+def stop_all() -> None:
+    """Stop every running simulation, so that the server can exit."""
+    for sim in simulations_db.values():
+        sim["run"].stop.set()
 
 
 def _get_owned_simulation(sim_id: int, user_id: int) -> dict:
@@ -41,19 +123,25 @@ async def create_simulation(
 
     Request body:
     - name: Simulation name (required)
-    - scenario_id: Scenario to clone from (optional)
+    - scenario_id: Not available yet; POST /sessions runs scenario manifests
     - num_agents: Number of agents (1-1,000,000)
     - duration: Simulation duration in seconds (max 3600)
+    - seed: Same seed, same run (default 42)
 
     Returns:
         Newly created simulation with ID and status 'created'
 
     Raises:
         401: Missing or invalid authentication
-        400: Invalid request (bad agent count, duration, etc.)
-        409: Duplicate simulation name
+        400: Invalid request (bad agent count, duration, etc.), or a scenario_id
     """
     global next_sim_id
+
+    if req.scenario_id is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="scenario_id is not available here; POST /sessions runs scenario manifests",
+        )
 
     if req.num_agents < 1 or req.num_agents > 1_000_000:
         raise HTTPException(
@@ -78,10 +166,12 @@ async def create_simulation(
         "status": SimulationStatus.CREATED,
         "num_agents": req.num_agents,
         "duration": req.duration,
+        "seed": req.seed,
         "started_at": None,
         "completed_at": None,
-        "created_at": "2024-07-29T00:00:00",
-        "updated_at": "2024-07-29T00:00:00",
+        "created_at": _now(),
+        "updated_at": _now(),
+        "run": Run(),
     }
 
     simulations_db[sim_id] = sim
@@ -179,6 +269,7 @@ async def update_simulation(
 
     if req.name:
         sim["name"] = req.name
+        sim["updated_at"] = _now()
 
     return SimulationResponse(**sim)
 
@@ -221,7 +312,7 @@ async def start_simulation(
     Raises:
         401: Missing or invalid authentication
         404: Simulation not found (or not owned by the authenticated user)
-        400: Simulation already running or completed
+        400: Already running or completed, or too large for this engine
     """
     sim = _get_owned_simulation(sim_id, user_id)
 
@@ -231,8 +322,25 @@ async def start_simulation(
             detail=f"Cannot start simulation with status: {sim['status']}",
         )
 
-    sim["status"] = SimulationStatus.RUNNING
-    sim["started_at"] = "2024-07-29T00:01:00"
+    agents = sim["num_agents"]
+    if agents * (agents - 1) // 2 * _steps(sim) > MAX_COMPARISONS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"{agents} agents for {sim['duration']:g} seconds is too large for this engine, "
+                "which compares every pair of agents in every step. "
+                "Use fewer agents or a shorter duration."
+            ),
+        )
+
+    run = sim["run"] = Run()
+    sim.update(
+        status=SimulationStatus.RUNNING,
+        started_at=_now(),
+        completed_at=None,
+        updated_at=_now(),
+    )
+    run.task = asyncio.create_task(_supervise(sim, run))
 
     return SimulationResponse(**sim)
 
@@ -262,8 +370,8 @@ async def stop_simulation(
             detail="Simulation is not running",
         )
 
-    sim["status"] = SimulationStatus.CANCELLED
-    sim["completed_at"] = "2024-07-29T00:02:00"
+    sim["run"].stop.set()
+    sim.update(status=SimulationStatus.CANCELLED, completed_at=_now(), updated_at=_now())
 
     return SimulationResponse(**sim)
 
@@ -287,7 +395,7 @@ async def get_simulation_status(sim_id: int, user_id: int = Depends(get_current_
     return {
         "id": sim["id"],
         "status": sim["status"],
-        "progress": 0.0 if sim["status"] == SimulationStatus.CREATED else 0.5,
-        "events_recorded": 0,
-        "errors": [],
+        "progress": round(sim["run"].steps_done / _steps(sim), 4),
+        "events_recorded": len(sim["run"].events),
+        "errors": sim["run"].errors,
     }

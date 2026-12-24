@@ -28,6 +28,7 @@ async def lifespan(app: FastAPI):
     """Manage app lifespan: startup and shutdown."""
     logger.info("PyRoboSimulator backend starting...")
     yield
+    simulations.stop_all()
     logger.info("PyRoboSimulator backend shutting down...")
 
 

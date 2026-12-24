@@ -1,6 +1,6 @@
 """Scenario generation and world configuration."""
 
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -21,10 +21,15 @@ class SpawnZone:
         self.radius = radius
         self.max_agents = max_agents
 
-    def sample_position(self) -> Tuple[float, float]:
-        """Sample random position within spawn zone."""
-        angle = np.random.uniform(0, 2 * np.pi)
-        r = np.random.uniform(0, self.radius)
+    def sample_position(self, rng: Optional[np.random.Generator] = None) -> Tuple[float, float]:
+        """Sample random position within spawn zone.
+
+        Args:
+            rng: Where to draw from; numpy's global state unless given
+        """
+        source: Any = np.random if rng is None else rng
+        angle = source.uniform(0, 2 * np.pi)
+        r = source.uniform(0, self.radius)
         x = self.x + r * np.cos(angle)
         y = self.y + r * np.sin(angle)
         return (x, y)
@@ -218,6 +223,7 @@ class ScenarioBuilder:
         width: float = 1000,
         height: float = 1000,
         num_obstacles: int = 10,
+        seed: Optional[int] = None,
     ) -> WorldConfig:
         """Generate a random scenario.
 
@@ -226,6 +232,7 @@ class ScenarioBuilder:
             width: World width
             height: World height
             num_obstacles: Number of random obstacles
+            seed: Same seed, same obstacles; different every time unless given
 
         Returns:
             Randomly generated WorldConfig
@@ -249,10 +256,11 @@ class ScenarioBuilder:
             world.add_spawn_zone(x, y, 50, max_agents=agents_per_zone + 10)
 
         # Add random obstacles
+        rng = np.random.default_rng(seed)
         for _ in range(num_obstacles):
-            x = np.random.uniform(width * 0.1, width * 0.9)
-            y = np.random.uniform(height * 0.1, height * 0.9)
-            radius = np.random.uniform(20, 50)
+            x = rng.uniform(width * 0.1, width * 0.9)
+            y = rng.uniform(height * 0.1, height * 0.9)
+            radius = rng.uniform(20, 50)
             world.add_obstacle(x, y, radius)
 
         return world

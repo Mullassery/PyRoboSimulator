@@ -18,6 +18,7 @@ use crate::agent::AgentType;
 use crate::world::World;
 
 #[pyclass]
+#[derive(Default)]
 pub struct ROS2Bridge;
 
 #[pymethods]
@@ -91,7 +92,9 @@ fn agent_to_sdf_model(agent: &crate::Agent) -> String {
     ));
     m.push_str(&format!("      <static>{is_static}</static>\n"));
     m.push_str("      <link name=\"link\">\n");
-    m.push_str(&format!("        <visual name=\"visual\">\n{geometry}        </visual>\n"));
+    m.push_str(&format!(
+        "        <visual name=\"visual\">\n{geometry}        </visual>\n"
+    ));
     m.push_str(&format!(
         "        <collision name=\"collision\">\n{geometry}        </collision>\n"
     ));

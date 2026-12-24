@@ -37,6 +37,7 @@ class SimulationCreate(BaseModel):
         le=3600,
         description="Simulation duration in seconds (max 1 hour)",
     )
+    seed: int = Field(42, ge=0, lt=2**32, description="Same seed, same run")
 
 
 class SimulationUpdate(BaseModel):
@@ -74,6 +75,7 @@ class SimulationResponse(BaseModel):
     status: SimulationStatus = Field(..., description="Current status")
     num_agents: int = Field(..., description="Number of agents")
     duration: float = Field(..., description="Simulation duration (seconds)")
+    seed: int = Field(42, description="Seed of the world and its sensor noise")
     started_at: Optional[datetime] = Field(None, description="When simulation started")
     completed_at: Optional[datetime] = Field(None, description="When simulation completed")
     created_at: datetime = Field(..., description="Creation time")

@@ -216,6 +216,7 @@ class NarrativeExecutionContext:
     """Runtime context for narrative execution."""
 
     narrative: Narrative
+    execution_state: str = "not_started"
     current_sequence_idx: int = 0
     current_event_idx: int = 0
     elapsed_time_sec: float = 0.0

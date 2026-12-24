@@ -171,7 +171,7 @@ class ARIOrchestrator:
             knowledge.infrastructure.street_lights = min(
                 osm_infra.get("street_lights", 0) / 1000.0, 1.0
             )
-            knowledge.infrastructure.traffic_signals = min(
+            knowledge.infrastructure.traffic_lights = min(
                 osm_infra.get("traffic_signals", 0) / 100.0, 1.0
             )
             knowledge.infrastructure.traffic_signs = min(

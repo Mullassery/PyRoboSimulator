@@ -105,6 +105,7 @@ class Expectation:
         current_time: float,
         region: RegionType,
         weather: str,
+        rng: Optional[np.random.Generator] = None,
     ) -> bool:
         """Determine if expectation should apply right now.
 
@@ -112,6 +113,7 @@ class Expectation:
             current_time: Current simulation time
             region: Current geographic region
             weather: Current weather condition
+            rng: Where to draw from; numpy's global state unless given
 
         Returns:
             Whether expectation applies
@@ -126,7 +128,8 @@ class Expectation:
             # Could add day-of-week, hour-of-day, seasonal checks
             pass
 
-        return np.random.random() < self.probability
+        source: Any = np.random if rng is None else rng
+        return bool(source.random() < self.probability)
 
 
 @dataclass
@@ -205,8 +208,14 @@ class GeographicProfile:
 class ExpectationEngine:
     """Engine for managing and evaluating expectations."""
 
-    def __init__(self):
-        """Initialize expectation engine."""
+    def __init__(self, rng: Optional[np.random.Generator] = None):
+        """Initialize expectation engine.
+
+        Args:
+            rng: Decides whether each expectation applies. Pass a seeded one
+                to get the same answers every time.
+        """
+        self.rng = rng
         self.active_expectations: List[Expectation] = []
         self.violated_expectations: List[Tuple[Expectation, float]] = []
         self.expected_occurrences: Dict[str, int] = {}
@@ -242,7 +251,7 @@ class ExpectationEngine:
         Returns:
             Tuple of (violated, violation_reason)
         """
-        should_apply = expectation.should_apply(current_time, region, weather)
+        should_apply = expectation.should_apply(current_time, region, weather, rng=self.rng)
 
         if not should_apply:
             return False, None

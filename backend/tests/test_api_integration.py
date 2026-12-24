@@ -216,25 +216,9 @@ class TestSimulationAPI:
 
 
 class TestResultsAPI:
-    """Results and events API integration tests.
-
-    Pre-existing, separate bug (not part of the auth-context/health-check fix
-    this file was updated for): routers/results.py keeps its own independent
-    `events_db` demo store, distinct from routers/simulations.py's
-    `simulations_db`. A freshly created simulation has no entry in
-    `events_db` (nothing ever seeds it), so `get_results`/`get_summary`/
-    `get_agents` 404 with "Simulation not found" for every simulation that
-    hasn't had at least one event recorded -- even though the simulation
-    genuinely exists. Marked xfail rather than silently fixed/skipped: fixing
-    it means deciding whether results.py should read from simulations_db or
-    return an empty result set, which is outside this task's scope.
-    """
+    """Results and events API integration tests."""
 
     @pytest.mark.asyncio
-    @pytest.mark.xfail(
-        reason="results.py's events_db is never seeded for new simulations; see class docstring",
-        strict=True,
-    )
     async def test_get_results(self, client: AsyncClient, auth_headers: dict) -> None:
         """Test fetching simulation results."""
         # Create simulation
@@ -246,7 +230,7 @@ class TestResultsAPI:
         sim_id = create_response.json()["id"]
 
         # Get results (empty initially)
-        response = await client.get(f"/api/v1/simulations/{sim_id}/results")
+        response = await client.get(f"/api/v1/simulations/{sim_id}/results", headers=auth_headers)
 
         assert response.status_code == 200
         data = response.json()
@@ -254,10 +238,6 @@ class TestResultsAPI:
         assert "total" in data
 
     @pytest.mark.asyncio
-    @pytest.mark.xfail(
-        reason="results.py's events_db is never seeded for new simulations; see class docstring",
-        strict=True,
-    )
     async def test_get_summary(self, client: AsyncClient, auth_headers: dict) -> None:
         """Test fetching simulation summary."""
         create_response = await client.post(
@@ -267,7 +247,7 @@ class TestResultsAPI:
         )
         sim_id = create_response.json()["id"]
 
-        response = await client.get(f"/api/v1/simulations/{sim_id}/summary")
+        response = await client.get(f"/api/v1/simulations/{sim_id}/summary", headers=auth_headers)
 
         assert response.status_code == 200
         data = response.json()
@@ -276,10 +256,6 @@ class TestResultsAPI:
         assert "total_collisions" in data
 
     @pytest.mark.asyncio
-    @pytest.mark.xfail(
-        reason="results.py's events_db is never seeded for new simulations; see class docstring",
-        strict=True,
-    )
     async def test_get_agents(self, client: AsyncClient, auth_headers: dict) -> None:
         """Test fetching agent positions."""
         create_response = await client.post(
@@ -289,7 +265,7 @@ class TestResultsAPI:
         )
         sim_id = create_response.json()["id"]
 
-        response = await client.get(f"/api/v1/simulations/{sim_id}/agents")
+        response = await client.get(f"/api/v1/simulations/{sim_id}/agents", headers=auth_headers)
 
         assert response.status_code == 200
         # Should be list

@@ -416,7 +416,9 @@ class AgentMemory:
             trust_delta: Change in trust
         """
         if entity_id not in self.relationships:
-            self.relationships[entity_id] = Relationship(entity_id=entity_id)
+            self.relationships[entity_id] = Relationship(
+                entity_id=entity_id, relationship_type="unknown"
+            )
 
         rel = self.relationships[entity_id]
         rel.trust = max(0.0, min(1.0, rel.trust + trust_delta))
