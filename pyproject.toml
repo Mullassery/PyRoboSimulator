@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "pyrobosimulator"
-version = "0.14.0"
+version = "0.14.1"
 description = "AI-native world simulation engine: narratives, robotics, agents, ROS 2"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -23,6 +23,7 @@ classifiers = [
 pyrobosimulator = "pyrobosimulator.cli:main"
 
 [tool.maturin]
+manifest-path = "pyrobosimulator-core/Cargo.toml"
 module-name = "pyrobosimulator._core"
 # Without this, maturin falls back to an implicit-namespace-package
 # `pyrobosimulator/` at the repo root (which has no __init__.py), silently
