@@ -1,5 +1,11 @@
 {
   "name": "pyrobosimulator-frontend",
+  "author": "Georgi Mammen Mullassery <mullassery@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Mullassery/PyRoboSimulator.git",
+    "directory": "frontend"
+  },
   "version": "0.2.0",
   "description": "Real-time browser visualization for PyRoboSimulator",
   "private": true,

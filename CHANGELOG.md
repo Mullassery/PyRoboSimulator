@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-27
+
+### Changed
+
+- Package metadata names Georgi Mammen Mullassery as author and links to the
+  GitHub repository.
+
+
 ## [0.14.1] - 2026-12-25
 
 The first published release with the changes under 0.14.0, which never reached PyPI.

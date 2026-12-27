@@ -4,12 +4,12 @@ build-backend = "maturin"
 
 [project]
 name = "pyrobosimulator"
-version = "0.14.1"
+version = "0.14.2"
 description = "AI-native world simulation engine: narratives, robotics, agents, ROS 2"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
-authors = [{name = "Georgi Mullassery", email = "mullassery@gmail.com"}]
+authors = [{ name = "Georgi Mammen Mullassery", email = "mullassery@gmail.com" }]
 keywords = ["robotics", "simulation", "ros2", "agents", "narrative"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -18,6 +18,11 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Mullassery/PyRoboSimulator"
+Repository = "https://github.com/Mullassery/PyRoboSimulator"
+Issues = "https://github.com/Mullassery/PyRoboSimulator/issues"
 
 [project.scripts]
 pyrobosimulator = "pyrobosimulator.cli:main"
