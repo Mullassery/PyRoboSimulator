@@ -7,7 +7,6 @@ EnvironmentError.
 """
 
 import logging
-import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.integrations.gazebo_runtime import GazeboRuntime
