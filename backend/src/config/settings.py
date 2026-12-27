@@ -18,7 +18,31 @@ _ENV_FILE = Path(__file__).resolve().parent.parent.parent / "config" / ".env"
 _WEAK_SECRET_KEYS = {
     "change-me-in-production",
     "change-me-in-production-use-strong-random-string",
+    # k8s/deployment.yaml, README.md and docs/DEPLOYMENT.md
+    "your-super-secret-key-change-in-production",
+    "your-secret-key-here",
+    "your-secret-key",
 }
+# Wording that marks a value as a placeholder, so variants of the shipped
+# examples are refused too.
+_PLACEHOLDER_MARKERS = (
+    "change-me",
+    "changeme",
+    "change-in-production",
+    "change_in_production",
+    "your-secret",
+    "your-super-secret",
+)
+
+
+def _is_weak_secret_key(value: str) -> bool:
+    key = value.strip()
+    lowered = key.lower()
+    return (
+        not key
+        or lowered in _WEAK_SECRET_KEYS
+        or any(marker in lowered for marker in _PLACEHOLDER_MARKERS)
+    )
 
 
 class Settings(BaseSettings):
@@ -65,9 +89,9 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _reject_weak_secret_key(self) -> "Settings":
         """Fail startup if SECRET_KEY is left at a known weak default."""
-        if self.SECRET_KEY.strip() in _WEAK_SECRET_KEYS:
+        if _is_weak_secret_key(self.SECRET_KEY):
             raise ValueError(
-                "SECRET_KEY is set to a known weak default value; set a "
+                "SECRET_KEY is empty or a known placeholder value; set a "
                 "strong, unique SECRET_KEY in backend/config/.env"
             )
         return self
