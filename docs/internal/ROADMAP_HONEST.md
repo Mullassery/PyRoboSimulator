@@ -142,7 +142,7 @@ bottom), not by reading old docs and trusting them.
      regressed `test_emissivity_spatial_variation` and
      `test_thermal_material_ordering` (metal read warmer than asphalt) --
      reverted. Needs the two effects untangled, not a one-line sign flip.
-3. **`frontend/package.json`'s `lint` script is broken as written.**
+3. **FIXED: `npm run lint` works now** (ESLint 9 with `eslint.config.js`). At the time of this audit:
    `"lint": "eslint src --ext ts,tsx"` — `eslint` is not in `dependencies`
    or `devDependencies` (only `typescript`/`vite`/`vitest` are), and there
    is no `.eslintrc*` or `eslint.config.*` anywhere under `frontend/`.
@@ -202,7 +202,7 @@ bottom), not by reading old docs and trusting them.
 | `Cargo.lock` untracked | `.gitignore:3` (pre-fix) | Fixed this pass | See above |
 | mypy strict-mode backlog | `backend/` (58 files) | Real, unfixed | 546 errors, `continue-on-error: true` in CI |
 | 5 failing backend tests (28 fixed 2026-09-22) | `backend/tests/*` | Real, unfixed | See failure list above |
-| Broken frontend lint script | `frontend/package.json:11` | Real, unfixed | `eslint` not installed, no config |
+| Broken frontend lint script | `frontend/package.json:11` | Fixed | ESLint 9 and `eslint.config.js` added |
 | Unaudited frontend | `frontend/` (entire tree) | Real, unfixed | No CI, no verified test/build run |
 | CI path-scoped to backend only | `.github/workflows/ci-cd.yaml` `on.push.paths`/`on.pull_request.paths` | Real, unfixed | Rust/Python-bindings/frontend uncovered |
 | Speculative GCP/Slack deploy pipeline | `.github/workflows/ci-cd.yaml` `build`/`scan`/`deploy-staging`/`smoke-test` jobs | Real, unfixed | Needs maintainer decision, not a guess |
