@@ -11,7 +11,7 @@ description = "AI-native world simulation platform for robots and autonomous sys
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "Apache-2.0"}
-authors = [{name = "PyRoboSimulator Team"}]
+authors = [{ name = "Georgi Mammen Mullassery", email = "mullassery@gmail.com" }]
 
 dependencies = [
     # Web Framework
@@ -74,6 +74,11 @@ dependencies = [
     # Narrative Engine (NLP -> scenario conversion)
     "anthropic==0.122.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Mullassery/PyRoboSimulator"
+Repository = "https://github.com/Mullassery/PyRoboSimulator"
+Issues = "https://github.com/Mullassery/PyRoboSimulator/issues"
 
 [project.optional-dependencies]
 dev = [
