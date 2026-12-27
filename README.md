@@ -78,7 +78,7 @@ PyRoboSimulator is **NVIDIA-optional today**. The core, tests, and the working M
 | Component | Status | What it actually does |
 |---|---|---|
 | Isaac Sim physics backend | **Real adapter, hardware-unverified** | `backend/src/simulators/isaac_sim_backend.py` uses `backend/src/integrations/isaac_sim_runtime.py` with lazy imports/version fallbacks; `initialize()` fails fast with `EnvironmentError` if Omniverse/Isaac Sim + NVIDIA GPU absent. Requires Omniverse + NVIDIA GPU. |
-| Gazebo physics backend | **Scaffold only** | Same fail-fast pattern. Not a working integration. |
+| Gazebo physics backend | **Scaffold only** | Same fail-fast pattern. Not a working integration. Reading robot, sensor or contact data raises `NotImplementedError`, as it does for Isaac Sim. |
 | MuJoCo physics backend | **Working** | Loads real MJCF/URDF models, steps real dynamics, extracts body/joint/contact/sensor state. CPU by default. |
 | SANA-WM scenario / video provider | **Real adapter, hardware-unverified** | `backend/src/integrations/sana_wm.py` discovers NVlabs/Sana, builds the upstream CLI, runs without shell, writes provenance manifest (hashes/git/model/sha256/synthetic). Requires Python 3.11+, CUDA 12.8/cu128, H100/GB200, weights; not verified here. |
 | NVIDIA GPU requirement | **None** | `pip install pyrobosimulator`, the backend, tests, and MuJoCo run CPU-first. |

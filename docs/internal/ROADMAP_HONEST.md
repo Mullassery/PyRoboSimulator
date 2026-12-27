@@ -209,7 +209,7 @@ bottom), not by reading old docs and trusting them.
 | Fake staging URL | `.github/workflows/ci-cd.yaml` (smoke-test step, `https://api-staging.example.com`) | Real, unfixed | Never replaced with a real value |
 | Unbacked performance claims | `README.md` "Performance Benchmarks" table | Real, unfixed | No committed benchmark artifact |
 | `NarrativeEngine.generate_from_events` unimplemented | `pyrobosimulator-core/src/` (Rust core) | Documented, by design | Use `backend/src/narratives/narrative_converter.py` instead |
-| Gazebo/Isaac Sim backends are stubs past `initialize()` | `backend/src/simulators/gazebo_backend.py`, `isaac_sim_backend.py` | Documented, by design | Real integration blocked on infra access |
+| Gazebo/Isaac Sim backends are stubs past `initialize()` | `backend/src/simulators/gazebo_backend.py`, `isaac_sim_backend.py` | Documented, by design | Real integration blocked on infra access. Since 2026-12-27 unfinished methods raise `NotImplementedError` instead of returning zeros |
 
 ## Deliberately skipped in this pass, and why
 

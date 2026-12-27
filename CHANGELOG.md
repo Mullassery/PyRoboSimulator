@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The Isaac Sim and Gazebo backends returned zeros for robot, object and sensor readings
+  and ignored some commands. Those methods now raise `NotImplementedError`, and a failed
+  runtime step is no longer counted as a step.
+
 ## [0.14.1] - 2026-12-25
 
 The first published release with the changes under 0.14.0, which never reached PyPI.

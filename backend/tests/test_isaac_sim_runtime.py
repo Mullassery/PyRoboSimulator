@@ -83,3 +83,14 @@ def test_backend_without_runtime_still_fails_honestly():
         backend.initialize(config)
     assert backend.is_running() is False
     assert "MuJoCoBackend" in backend.get_last_error()
+
+
+def test_state_readers_raise_instead_of_returning_zeros():
+    backend = IsaacSimBackend(runtime=FakeRuntime())
+    for call in (
+        lambda: backend.get_robot_state("r"),
+        lambda: backend.get_imu_data("r", "imu"),
+        lambda: backend.get_contacts(),
+    ):
+        with pytest.raises(NotImplementedError, match="IsaacSimBackend"):
+            call()
