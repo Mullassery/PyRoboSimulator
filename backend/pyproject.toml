@@ -196,6 +196,8 @@ python_classes = "Test*"
 python_functions = "test_*"
 
 [tool.coverage.run]
+# The pull request comment is written from a container with another root.
+relative_files = true
 source = ["src"]
 omit = [
     "*/site-packages/*",
