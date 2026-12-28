@@ -253,7 +253,7 @@ class RoboRecoRecorder:
 
     def _sensor_payload(self, name: str, sensor_type: str, raw: Dict[str, Any]) -> Dict[str, Any]:
         """Each sensor's reading, JSON-ready (sensors-v1 ``data``)."""
-        if sensor_type == "depth":
+        if sensor_type == "depth":  # infinite where nothing was seen
             return {"depth": _float_image(raw["depth"], "m")}
         if sensor_type == "thermal":
             return {

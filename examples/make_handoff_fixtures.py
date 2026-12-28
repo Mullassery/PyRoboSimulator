@@ -57,7 +57,7 @@ MANIFEST = {
     "seed": 11,
     "timestep_s": 0.002,
     "duration_s": 1.0,
-    "geo_origin": {"lat": 52.0, "lon": 13.0, "alt": 100.0},
+    "geo_origin": {"lat": 52.0, "lon": 13.0, "altitude": 100.0},
     # fixed clock anchor -> byte-identical fixtures on every regeneration
     "start_time_utc": "2026-01-01T00:00:00Z",
     "entities": [

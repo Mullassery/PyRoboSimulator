@@ -447,7 +447,7 @@ class TestSensors:
             result = b.get_camera_image(
                 "sensored", "eye", include_depth=True, include_segmentation=True
             )
-        except mujoco.FatalError as exc:  # pragma: no cover - env-dependent
+        except (mujoco.FatalError, RuntimeError) as exc:  # pragma: no cover - env-dependent
             pytest.skip(f"MuJoCo rendering needs an OpenGL/EGL context: {exc}")
         assert result["rgb"].shape == (48, 64, 3)
         assert result["depth"].shape == (48, 64)

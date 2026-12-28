@@ -40,7 +40,7 @@ def _manifest(sensor_type="rgb", sensor_id="rgb_front", fov=60.0):
             "seed": 7,
             "timestep_s": 0.002,
             "duration_s": 2.0,
-            "geo_origin": {"lat": 52.0, "lon": 13.0, "alt": 100.0},
+            "geo_origin": {"lat": 52.0, "lon": 13.0, "altitude": 100.0},
             "entities": [
                 {
                     "name": "robot_1",
@@ -112,6 +112,12 @@ def test_gps_converts_pose_with_geo_origin():
     assert data["lon"] == pytest.approx(expected_lon, abs=1e-9)
     assert data["alt"] == pytest.approx(alt + robot_pose[2], abs=1e-9)
     assert data["cep_m"] == 0.0
+
+
+def test_gps_altitude_starts_at_the_manifest_origin():
+    backend = ScenarioRunner.from_manifest(_manifest())._backend
+    height = backend.get_robot_state("robot_1").position[2]
+    assert backend.get_gps_data("robot_1", cep_m=0.0)["alt"] == pytest.approx(100.0 + height)
 
 
 def test_gps_deterministic_with_same_seed():

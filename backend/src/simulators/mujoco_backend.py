@@ -1071,6 +1071,17 @@ class MuJoCoBackend(SimulatorBackend):
                 "MUJOCO_GL=osmesa (needs the libosmesa6 package) before starting Python."
             ) from exc
 
+    def _without_background(self, depth: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+        """Depth in metres, infinite where no surface was seen (as in LiDAR ranges).
+
+        MuJoCo gives those pixels the distance of the far clipping plane, give or
+        take the rounding of a 24-bit depth buffer.
+        """
+        planes = self._model.vis.map
+        far = planes.zfar * self._model.stat.extent
+        rounding = planes.zfar / planes.znear * 2.0**-23
+        return np.where(depth >= far * (1.0 - rounding), np.float32(np.inf), depth)
+
     def get_camera_image(
         self,
         robot_name: str,
@@ -1097,7 +1108,7 @@ class MuJoCoBackend(SimulatorBackend):
             if include_depth:
                 renderer.enable_depth_rendering()
                 renderer.update_scene(self._data, camera=entry.camera_name)
-                result["depth"] = renderer.render().copy()
+                result["depth"] = self._without_background(renderer.render())
                 renderer.disable_depth_rendering()
 
             if include_segmentation:

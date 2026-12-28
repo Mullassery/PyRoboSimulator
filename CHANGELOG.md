@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ground. They were a colour gradient and a pattern of stripes.
 - `services/sensors.py` reads the world too. It gave black images and random distances.
 - MuJoCo cameras on a machine without a display say which setting to change.
+- MuJoCo depth images and recordings are infinite where the camera saw nothing. They gave
+  the distance of the far clipping plane, which looked like a real surface.
+- The recording examples start at 100 m altitude. They set `alt`, which was ignored; the
+  field is `altitude`.
 - Finding routes around obstacles is about six times faster.
 - The browser viewer gets frames, and its pause and speed controls work. Only the owner of
   a simulation can watch it, after logging in.
@@ -38,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A manifest with an unknown field is refused, and the error names it. Unknown fields were
+  ignored, so a misspelled one changed the scenario without notice.
 - Code that made up results now needs something real or raises an error:
   - `RosBagParser` reads ROS 1 and ROS 2 recordings (`[rosbag]` extra).
   - `MissionPlanner` needs a `parser`, and `MissionExecutor` a handler per action. A task

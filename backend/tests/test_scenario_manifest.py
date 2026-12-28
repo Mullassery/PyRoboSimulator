@@ -73,6 +73,23 @@ def test_bad_entity_type_rejected():
         ScenarioManifest.model_validate(d)
 
 
+@pytest.mark.parametrize(
+    "where, field",
+    [
+        (lambda d: d["geo_origin"], "alt"),
+        (lambda d: d, "timestep"),
+        (lambda d: d["entities"][0], "velocity"),
+        (lambda d: d["entities"][0]["spawn"], "rotation"),
+        (lambda d: d["entities"][0]["collision"], "size"),
+    ],
+)
+def test_misspelled_field_is_refused_by_name(where, field):
+    d = _minimal_dict()
+    where(d)[field] = 1.0
+    with pytest.raises(ValueError, match=rf"\b{field}\n  Extra inputs are not permitted"):
+        ScenarioManifest.model_validate(d)
+
+
 def test_non_seeded_values_rejected():
     d = _minimal_dict()
     d["seed"] = -1

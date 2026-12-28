@@ -26,7 +26,7 @@ MANIFEST = {
     "seed": 7,
     "timestep_s": 0.002,
     "duration_s": 2.0,
-    "geo_origin": {"lat": 52.0, "lon": 13.0, "alt": 100.0},
+    "geo_origin": {"lat": 52.0, "lon": 13.0, "altitude": 100.0},
     "entities": [
         {
             "name": "robot_1",
