@@ -1,13 +1,14 @@
 """Autonomous Regional Intelligence - Discovery Engine.
 
-Discovers and learns about unknown regions through public data sources.
-YouTube, OpenStreetMap, satellite imagery, weather data.
+Learns about unknown regions from data sources: videos, OpenStreetMap,
+elevation, weather and traffic. This module does not download anything itself;
+the application supplies a function for each source it has access to.
 """
 
 import logging
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,10 @@ class DiscoverySource(Enum):
     WEATHER_HISTORY = "weather_history"
     TRAFFIC_DATA = "traffic_data"
     LAND_USE_DATA = "land_use_data"
+
+
+class SourceUnavailableError(RuntimeError):
+    """No data source is configured for what was asked."""
 
 
 class LearningPhase(Enum):
@@ -65,27 +70,35 @@ class ARIDiscoveryEngine:
     Discovers public information about regions to learn environmental characteristics.
     """
 
-    def __init__(self):
-        """Initialize discovery engine."""
+    def __init__(
+        self,
+        sources: Optional[Dict[DiscoverySource, Callable[..., Any]]] = None,
+        frame_analyzer: Optional[Callable[[str, int], List[Dict[str, Any]]]] = None,
+    ):
+        """Initialize discovery engine.
+
+        Args:
+            sources: Function for each available source, called as
+                `source(region_name, country, coordinates)`. YOUTUBE returns a
+                list of `DiscoveredAsset`, the others a dictionary (see the
+                matching `discover_*` method for its keys).
+            frame_analyzer: `analyzer(video_url, max_frames)` returning one
+                dictionary of observations per sampled frame.
+        """
+        self._sources = dict(sources or {})
+        self._frame_analyzer = frame_analyzer
         self._discovered_assets: Dict[str, List[DiscoveredAsset]] = {}
         self._learning_phase = LearningPhase.DISCOVERY
 
-    def should_learn_region(
-        self, region_name: str, country: str, confidence_threshold: float = 0.5
-    ) -> bool:
-        """Determine if region needs learning.
-
-        Args:
-            region_name: Region name
-            country: Country name
-            confidence_threshold: Minimum required confidence
-
-        Returns:
-            True if learning is needed
-        """
-        # Would check knowledge store in real implementation
-        logger.info(f"Checking if learning needed for {region_name}, {country}")
-        return True  # Placeholder: assume always learning
+    def _query(self, source: DiscoverySource, *args: Any) -> Any:
+        fetch = self._sources.get(source)
+        if fetch is None:
+            raise SourceUnavailableError(
+                f"No {source.value} source is configured. Pass one to "
+                f"ARIDiscoveryEngine(sources={{DiscoverySource.{source.name}: ...}}) "
+                f"or disable it in ARIConfig."
+            )
+        return fetch(*args)
 
     def discover_youtube_videos(
         self, region_name: str, country: str, coordinates: Tuple[float, float]
@@ -108,34 +121,9 @@ class ARIDiscoveryEngine:
         Returns:
             List of discovered videos
         """
-        query_variants = [
-            f"{region_name} driving",
-            f"{region_name} walking",
-            f"{region_name} drone",
-            f"{region_name} roads",
-            f"{region_name} city tour",
-            f"{region_name} market",
-            f"{region_name} traffic",
-            f"{region_name} street view",
-            f"{region_name} dashcam",
-        ]
-
-        videos = []
-
-        for query in query_variants:
-            # In real implementation: use YouTube API
-            # For now: mock discovery
-            video = DiscoveredAsset(
-                source=DiscoverySource.YOUTUBE,
-                url=f"https://youtube.com/results?search_query={query.replace(' ', '+')}",
-                title=f"{query} - Representative Video",
-                description=f"Public video showing {query.lower()} in {region_name}",
-                location_specificity=0.8,
-                recency_days=7,
-                confidence=0.7,
-            )
-
-            videos.append(video)
+        videos: List[DiscoveredAsset] = list(
+            self._query(DiscoverySource.YOUTUBE, region_name, country, coordinates)
+        )
 
         logger.info(f"Discovered {len(videos)} YouTube videos for {region_name}")
         self._discovered_assets[f"{country}_{region_name}"] = videos
@@ -162,47 +150,9 @@ class ARIDiscoveryEngine:
         Returns:
             OSM data dictionary
         """
-        lat, lon = coordinates
-
-        # In real implementation: use OSM Overpass API or osmnx
-        osm_data = {
-            "region": region_name,
-            "country": country,
-            "lat": lat,
-            "lon": lon,
-            "roads": {
-                "total_length_km": 250.0,
-                "primary": 45.0,  # km
-                "secondary": 85.0,
-                "residential": 120.0,
-            },
-            "infrastructure": {
-                "street_lights": 450,
-                "traffic_signals": 25,
-                "traffic_signs": 150,
-                "crossings": 80,
-            },
-            "buildings": {
-                "total": 2500,
-                "residential": 1800,
-                "commercial": 450,
-                "industrial": 150,
-                "avg_height_stories": 2.5,
-            },
-            "land_use": {
-                "urban": 35.0,  # %
-                "residential": 40.0,
-                "commercial": 10.0,
-                "industrial": 5.0,
-                "agriculture": 8.0,
-                "forest": 2.0,
-            },
-            "natural": {
-                "has_water": True,
-                "water_features": ["river", "lakes"],
-                "vegetation_coverage": 0.25,
-            },
-        }
+        osm_data: Dict[str, Any] = self._query(
+            DiscoverySource.OPENSTREETMAP, region_name, country, coordinates
+        )
 
         logger.info(f"Extracted OSM data for {region_name}")
         return osm_data
@@ -222,18 +172,9 @@ class ARIDiscoveryEngine:
         Returns:
             Elevation data
         """
-        lat, lon = coordinates
-
-        # In real implementation: use elevation APIs
-        elevation_data = {
-            "region": region_name,
-            "center_elevation_m": 3500,  # example: Leh is ~3500m
-            "min_elevation_m": 3400,
-            "max_elevation_m": 5600,
-            "avg_slope_degrees": 8.5,
-            "terrain_type": "mountainous",
-            "hilliness_score": 0.75,  # 0=flat, 1=very hilly
-        }
+        elevation_data: Dict[str, Any] = self._query(
+            DiscoverySource.ELEVATION_DATA, region_name, country, coordinates
+        )
 
         logger.info(f"Retrieved elevation data for {region_name}")
         return elevation_data
@@ -253,37 +194,16 @@ class ARIDiscoveryEngine:
         Returns:
             Weather characteristics
         """
-        lat, lon = coordinates
-
-        # In real implementation: use weather APIs
-        weather_data = {
-            "region": region_name,
-            "climate_type": "cold_arid",
-            "annual_rainfall_mm": 150.0,
-            "temperature_avg_min": -10.0,
-            "temperature_avg_max": 25.0,
-            "humidity_avg": 35.0,
-            "sunshine_hours_annual": 3000,
-            "seasons": {
-                "winter": {
-                    "months": [12, 1, 2],
-                    "temp_range": [-15.0, 5.0],
-                    "rainfall_mm": 50.0,
-                    "snow_probability": 0.6,
-                },
-                "summer": {
-                    "months": [6, 7, 8],
-                    "temp_range": [15.0, 30.0],
-                    "rainfall_mm": 40.0,
-                    "snow_probability": 0.0,
-                },
-            },
-        }
+        weather_data: Dict[str, Any] = self._query(
+            DiscoverySource.WEATHER_HISTORY, region_name, country, coordinates
+        )
 
         logger.info(f"Discovered weather patterns for {region_name}")
         return weather_data
 
-    def discover_traffic_patterns(self, region_name: str, country: str) -> Dict[str, Any]:
+    def discover_traffic_patterns(
+        self, region_name: str, country: str, coordinates: Optional[Tuple[float, float]] = None
+    ) -> Dict[str, Any]:
         """Discover traffic patterns and vehicle data.
 
         Uses public traffic databases, Google Maps, etc.
@@ -295,16 +215,9 @@ class ARIDiscoveryEngine:
         Returns:
             Traffic characteristics
         """
-        # In real implementation: use traffic APIs
-        traffic_data = {
-            "region": region_name,
-            "peak_hour_factor": 1.8,
-            "avg_vehicles_per_hour": 450,
-            "lane_discipline_score": 0.4,  # 0=chaotic, 1=disciplined
-            "speed_limit_typical": 40,  # km/h
-            "speeding_frequency": 0.3,
-            "overtaking_aggressive": 0.6,
-        }
+        traffic_data: Dict[str, Any] = self._query(
+            DiscoverySource.TRAFFIC_DATA, region_name, country, coordinates
+        )
 
         logger.info(f"Discovered traffic patterns for {region_name}")
         return traffic_data
@@ -322,20 +235,11 @@ class ARIDiscoveryEngine:
         Returns:
             List of extracted frames with metadata
         """
-        # In real implementation: download video, sample frames, analyze with vision models
-        frames = [
-            {
-                "frame_id": i,
-                "timestamp_sec": i * 10,
-                "content": f"Frame {i} analysis",
-                "detected_objects": ["road", "vehicle", "building"],
-                "road_type": "two_lane",
-                "vehicle_count": 3,
-                "pedestrian_count": 2,
-                "infrastructure": ["traffic_light"],
-            }
-            for i in range(min(max_frames, 50))  # Mock: generate 50 frames
-        ]
+        if self._frame_analyzer is None:
+            raise SourceUnavailableError(
+                "No video frame analyzer is configured; pass frame_analyzer to ARIDiscoveryEngine."
+            )
+        frames = self._frame_analyzer(video_url, max_frames)
 
         logger.info(f"Processed {len(frames)} frames from video")
         return frames

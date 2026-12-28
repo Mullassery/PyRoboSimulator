@@ -5,21 +5,27 @@ interface ControlCommand {
   payload: Record<string, unknown>
 }
 
-export function useWebSocket(simulationId: string) {
+export function useWebSocket(simulationId: string, token: string) {
   const wsRef = useRef<WebSocket | null>(null)
   const [frame, setFrame] = useState<unknown>(null)
   const [isConnected, setIsConnected] = useState(false)
+  const [isRefused, setIsRefused] = useState(false)
 
   useEffect(() => {
     // Determine WebSocket URL
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     const wsUrl = `${protocol}//${window.location.host}/ws/simulations/${simulationId}/stream`
 
-    const ws = new WebSocket(wsUrl)
+    // Browsers cannot set headers here; the token goes in the subprotocols
+    // rather than the URL, which would end up in logs
+    const ws = new WebSocket(wsUrl, ['bearer', token])
     ws.binaryType = 'arraybuffer'
+    let opened = false
+    setIsRefused(false)
 
     ws.onopen = () => {
       console.log('WebSocket connected')
+      opened = true
       setIsConnected(true)
     }
 
@@ -42,16 +48,17 @@ export function useWebSocket(simulationId: string) {
     ws.onclose = () => {
       console.log('WebSocket closed')
       setIsConnected(false)
+      // A page that was left behind (or its socket) has nothing to report
+      if (!opened && wsRef.current === ws) setIsRefused(true)
     }
 
     wsRef.current = ws
 
     return () => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.close()
-      }
+      wsRef.current = null
+      ws.close()
     }
-  }, [simulationId])
+  }, [simulationId, token])
 
   const sendCommand = (command: ControlCommand) => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -62,6 +69,7 @@ export function useWebSocket(simulationId: string) {
   return {
     frame,
     isConnected,
+    isRefused,
     sendCommand,
   }
 }

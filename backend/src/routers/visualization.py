@@ -1,200 +1,120 @@
-"""Real-time visualization WebSocket endpoints."""
+"""Watch a running simulation over a WebSocket."""
 
 import asyncio
 import json
 import logging
-from typing import Dict, Set
+import math
+from collections.abc import Awaitable
+from typing import Any, Optional
 
+import anyio
 from fastapi import APIRouter, WebSocketDisconnect, status
 from fastapi.websockets import WebSocket
 
-from services.frame_streaming import ControlCommand, FrameBuffer, WorldFrame
+from src.services.auth import AuthService
+
+from . import simulations
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-# Global state for connected clients
-connected_clients: Dict[int, Set[WebSocket]] = {}
-frame_buffers: Dict[int, FrameBuffer] = {}
-simulation_states: Dict[int, Dict] = {}  # simulation_id -> state
+MIN_SPEED, MAX_SPEED = 0.1, 4.0
+
+
+def _authenticate(websocket: WebSocket) -> tuple[Optional[int], Optional[str]]:
+    """The user, and the subprotocol to confirm.
+
+    The login token comes in the ``Authorization: Bearer`` header. Browsers
+    cannot set it, so they offer the subprotocols ``bearer`` and the token.
+    It is not taken from the URL, which ends up in logs.
+    """
+    scheme, _, token = websocket.headers.get("authorization", "").partition(" ")
+    if scheme.lower() == "bearer":
+        return AuthService.decode_token(token.strip()), None
+    offered = websocket.scope.get("subprotocols") or []
+    if len(offered) == 2 and offered[0] == "bearer":
+        return AuthService.decode_token(offered[1]), "bearer"
+    return None, None
 
 
 @router.websocket("/ws/simulations/{simulation_id}/stream")
-async def websocket_stream(websocket: WebSocket, simulation_id: int):
-    """WebSocket endpoint for real-time simulation streaming.
+async def websocket_stream(websocket: WebSocket, simulation_id: int) -> None:
+    """Stream the frames of one of the user's own simulations.
 
-    Client connects and receives a continuous stream of WorldFrame messages
-    encoded as MessagePack binary data.
+    Needs a login (see ``_authenticate``); anything else is refused, without
+    saying whether the simulation exists.
 
-    Message format:
+    While someone watches, the simulation runs in real time, times the speed.
+    The viewer can send JSON commands: ``{"type": "pause"}``, ``{"type":
+    "play"}`` and ``{"type": "speed", "payload": {"speed": 2}}`` (0.1 to 4).
+    Others, such as the camera mode, only concern the browser and are ignored.
+
+    Each message is a MessagePack map:
     {
         "type": "frame",
         "frame_id": int,
-        "timestamp_ms": float,
-        "agents": [
-            {
-                "id": int,
-                "pos": [x, y, z],
-                "rot": [rx, ry, rz],
-                "vel": [vx, vy, vz],
-                "state": "moving|idle|goal_reached|collision"
-            }
-        ],
-        "events": [
-            {
-                "id": int,
-                "type": "collision|goal_reached",
-                "agent_id": int,
-                "pos": [x, y, z],
-                "data": {...}
-            }
-        ],
-        "sensors": {
-            "1": {
-                "rgb": "base64:...",
-                "depth": "base64:...",
-                "lidar": [[x,y,z], ...],
-                "thermal": "base64:..."
-            }
-        }
+        "timestamp_ms": float,  # simulated time
+        "agents": [{"id", "pos": [x, y, z], "rot": [0, 0, yaw], "vel", "state", "traj"}],
+        "events": [{"id", "type", "agent_id", "pos", "timestamp_ms", "data"}],  # since last frame
+        "sensors": {},
+        "obstacles": [{"id", "pos", "size", "type"}]
     }
     """
-    await websocket.accept()
-
-    # Track client connection
-    if simulation_id not in connected_clients:
-        connected_clients[simulation_id] = set()
-        frame_buffers[simulation_id] = FrameBuffer()
-        simulation_states[simulation_id] = {
-            "playing": True,
-            "speed": 1.0,
-            "camera": "free",
-        }
-
-    connected_clients[simulation_id].add(websocket)
-    logger.info(f"Client connected to simulation {simulation_id}")
-
-    try:
-        last_received_frame_id = -1
-
-        while True:
-            # Check for control messages from client
-            try:
-                data = await asyncio.wait_for(websocket.receive_text(), timeout=0.1)
-                command = ControlCommand.from_dict(json.loads(data))
-                await handle_control_command(simulation_id, command)
-            except asyncio.TimeoutError:
-                pass  # No message available, continue
-            except json.JSONDecodeError:
-                logger.warning(f"Invalid JSON from client: {data}")
-                continue
-
-            # Send buffered frames to client
-            buffer = frame_buffers[simulation_id]
-            new_frames = buffer.get_frames_since(last_received_frame_id)
-
-            for frame in new_frames:
-                try:
-                    # Send as MessagePack binary for efficiency
-                    await websocket.send_bytes(frame.to_msgpack())
-                    last_received_frame_id = frame.frame_id
-                except Exception as e:
-                    logger.error(f"Error sending frame: {e}")
-                    raise
-
-            # Small sleep to prevent CPU spinning
-            await asyncio.sleep(0.005)  # 5ms check interval
-
-    except WebSocketDisconnect:
-        connected_clients[simulation_id].discard(websocket)
-        logger.info(f"Client disconnected from simulation {simulation_id}")
-
-        # Clean up if no more clients
-        if not connected_clients[simulation_id]:
-            del connected_clients[simulation_id]
-            del frame_buffers[simulation_id]
-            del simulation_states[simulation_id]
-
-    except Exception as e:
-        logger.error(f"WebSocket error: {e}")
-        await websocket.close(code=status.WS_1011_SERVER_ERROR)
-
-
-async def handle_control_command(simulation_id: int, command: ControlCommand) -> None:
-    """Handle control command from client.
-
-    Args:
-        simulation_id: Simulation ID
-        command: Control command
-    """
-    state = simulation_states.get(simulation_id)
-    if not state:
+    user_id, subprotocol = _authenticate(websocket)
+    sim = simulations.simulations_db.get(simulation_id)
+    if user_id is None or sim is None or sim["user_id"] != user_id:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
-    if command.type == "play":
-        state["playing"] = True
-        logger.info(f"Simulation {simulation_id} resumed")
+    await websocket.accept(subprotocol=subprotocol)
+    playback: simulations.Playback = sim["playback"]
+    playback.join()
+    disconnected = False
+    try:
+        async with anyio.create_task_group() as group:
 
-    elif command.type == "pause":
-        state["playing"] = False
-        logger.info(f"Simulation {simulation_id} paused")
+            async def run(work: Awaitable[None]) -> None:
+                nonlocal disconnected
+                try:
+                    await work
+                except WebSocketDisconnect:
+                    disconnected = True
+                group.cancel_scope.cancel()  # one is over, so is the other
 
-    elif command.type == "speed":
-        speed = command.payload.get("speed", 1.0)
-        state["speed"] = max(0.1, min(4.0, speed))  # Clamp between 0.1x and 4x
-        logger.info(f"Simulation {simulation_id} speed set to {state['speed']}x")
-
-    elif command.type == "camera":
-        camera = command.payload.get("camera", "free")
-        state["camera"] = camera
-        logger.info(f"Simulation {simulation_id} camera set to {camera}")
-
-    elif command.type == "filter":
-        state["filter"] = command.payload.get("filter")
-        logger.info(f"Simulation {simulation_id} agent filter updated")
-
-
-async def broadcast_frame(simulation_id: int, frame: WorldFrame) -> None:
-    """Broadcast frame to all connected clients.
-
-    Args:
-        simulation_id: Simulation ID
-        frame: World frame to broadcast
-    """
-    # Buffer the frame
-    if simulation_id in frame_buffers:
-        frame_buffers[simulation_id].add_frame(frame)
-
-    # Broadcast to connected clients
-    if simulation_id in connected_clients:
-        clients = connected_clients[simulation_id].copy()
-        for client in clients:
-            try:
-                await client.send_bytes(frame.to_msgpack())
-            except Exception as e:
-                logger.error(f"Error broadcasting to client: {e}")
-                connected_clients[simulation_id].discard(client)
+            group.start_soon(run, _send_frames(websocket, simulation_id, sim))
+            group.start_soon(run, _receive_commands(websocket, playback))
+    finally:
+        playback.leave()
+    if not disconnected:  # the simulation was deleted
+        await websocket.close()
 
 
-def get_connected_clients_count(simulation_id: int) -> int:
-    """Get number of connected clients for simulation.
+async def _send_frames(websocket: WebSocket, simulation_id: int, sim: dict[str, Any]) -> None:
+    """Send new frames until the simulation is deleted."""
+    run, last = None, -1
+    while simulations.simulations_db.get(simulation_id) is sim:
+        if sim["run"] is not run:  # started (again)
+            run, last = sim["run"], -1
+        for number, data in list(run.frames) if run else ():
+            if number > last:
+                await websocket.send_bytes(data)
+                last = number
+        await asyncio.sleep(simulations.FRAME_INTERVAL / 2)
 
-    Args:
-        simulation_id: Simulation ID
 
-    Returns:
-        Number of connected clients
-    """
-    return len(connected_clients.get(simulation_id, set()))
-
-
-def get_simulation_state(simulation_id: int) -> Dict:
-    """Get current simulation playback state.
-
-    Args:
-        simulation_id: Simulation ID
-
-    Returns:
-        Simulation state dictionary
-    """
-    return simulation_states.get(simulation_id, {})
+async def _receive_commands(websocket: WebSocket, playback: simulations.Playback) -> None:
+    while True:
+        text = await websocket.receive_text()
+        try:
+            command = json.loads(text)
+            kind = command["type"]
+            if kind in ("play", "resume"):
+                playback.playing = True
+            elif kind == "pause":
+                playback.playing = False
+            elif kind == "speed":
+                speed = float(command["payload"]["speed"])
+                if math.isfinite(speed):
+                    playback.speed = max(MIN_SPEED, min(MAX_SPEED, speed))
+        except (ValueError, KeyError, TypeError):
+            logger.warning("Ignored an invalid command from a viewer")

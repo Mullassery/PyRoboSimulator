@@ -31,58 +31,54 @@ export function useViewPresets({ camera, cameraTarget }: UseViewPresetsOptions) 
     setPresets(PresetManager.loadPresets())
   }, [])
 
-  // Animation loop
-  useEffect(() => {
+  // Moves the camera until the animation is over
+  const animate = useCallback(() => {
     if (!camera) return
+    if (animationRef.current && animationRef.current.isAnimating) {
+      const now = Date.now()
+      const elapsed = now - animationRef.current.startTime
+      const progress = Math.min(elapsed / animationRef.current.duration, 1)
 
-    const animate = () => {
-      if (animationRef.current && animationRef.current.isAnimating) {
-        const now = Date.now()
-        const elapsed = now - animationRef.current.startTime
-        const progress = Math.min(elapsed / animationRef.current.duration, 1)
+      // Easing function (ease-in-out)
+      const easeProgress = progress < 0.5
+        ? 2 * progress * progress
+        : -1 + (4 - 2 * progress) * progress
 
-        // Easing function (ease-in-out)
-        const easeProgress = progress < 0.5
-          ? 2 * progress * progress
-          : -1 + (4 - 2 * progress) * progress
+      // Interpolate position
+      const newPos = new THREE.Vector3(
+        animationRef.current.startPos.x + (animationRef.current.endPos.x - animationRef.current.startPos.x) * easeProgress,
+        animationRef.current.startPos.y + (animationRef.current.endPos.y - animationRef.current.startPos.y) * easeProgress,
+        animationRef.current.startPos.z + (animationRef.current.endPos.z - animationRef.current.startPos.z) * easeProgress,
+      )
 
-        // Interpolate position
-        const newPos = new THREE.Vector3(
-          animationRef.current.startPos.x + (animationRef.current.endPos.x - animationRef.current.startPos.x) * easeProgress,
-          animationRef.current.startPos.y + (animationRef.current.endPos.y - animationRef.current.startPos.y) * easeProgress,
-          animationRef.current.startPos.z + (animationRef.current.endPos.z - animationRef.current.startPos.z) * easeProgress,
-        )
+      // Interpolate target
+      const newTarget = new THREE.Vector3(
+        animationRef.current.startTarget.x + (animationRef.current.endTarget.x - animationRef.current.startTarget.x) * easeProgress,
+        animationRef.current.startTarget.y + (animationRef.current.endTarget.y - animationRef.current.startTarget.y) * easeProgress,
+        animationRef.current.startTarget.z + (animationRef.current.endTarget.z - animationRef.current.startTarget.z) * easeProgress,
+      )
 
-        // Interpolate target
-        const newTarget = new THREE.Vector3(
-          animationRef.current.startTarget.x + (animationRef.current.endTarget.x - animationRef.current.startTarget.x) * easeProgress,
-          animationRef.current.startTarget.y + (animationRef.current.endTarget.y - animationRef.current.startTarget.y) * easeProgress,
-          animationRef.current.startTarget.z + (animationRef.current.endTarget.z - animationRef.current.startTarget.z) * easeProgress,
-        )
+      camera.position.copy(newPos)
+      cameraTarget.copy(newTarget)
 
-        camera.position.copy(newPos)
-        cameraTarget.copy(newTarget)
+      if (camera instanceof THREE.PerspectiveCamera || camera instanceof THREE.OrthographicCamera) {
+        camera.lookAt(newTarget)
+      }
 
-        if (camera instanceof THREE.PerspectiveCamera || camera instanceof THREE.OrthographicCamera) {
-          camera.lookAt(newTarget)
-        }
-
-        if (progress >= 1) {
-          animationRef.current.isAnimating = false
-        } else {
-          rafIdRef.current = requestAnimationFrame(animate)
-        }
+      if (progress >= 1) {
+        animationRef.current.isAnimating = false
+      } else {
+        rafIdRef.current = requestAnimationFrame(animate)
       }
     }
-
-    if (animationRef.current?.isAnimating) {
-      rafIdRef.current = requestAnimationFrame(animate)
-    }
-
-    return () => {
-      if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current)
-    }
   }, [camera, cameraTarget])
+
+  useEffect(
+    () => () => {
+      if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current)
+    },
+    [camera, cameraTarget]
+  )
 
   const applyPreset = useCallback((presetName: string) => {
     if (!camera) return false
@@ -105,9 +101,11 @@ export function useViewPresets({ camera, cameraTarget }: UseViewPresetsOptions) 
       endPos: new THREE.Vector3(...preset.position),
       endTarget: new THREE.Vector3(...preset.target),
     }
+    if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current)
+    rafIdRef.current = requestAnimationFrame(animate)
 
     return true
-  }, [camera, cameraTarget])
+  }, [camera, cameraTarget, animate])
 
   const saveCurrentViewAsPreset = useCallback((name: string) => {
     if (!camera) return false

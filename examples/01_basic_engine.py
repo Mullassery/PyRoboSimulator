@@ -1,20 +1,35 @@
-"""Basic PyRoboSimulator example - create and run a simulation."""
+"""Agents falling and bumping into each other in the Rust core.
 
-from pyrobosimulator import Simulator
+Needs: pip install pyrobosimulator
+"""
 
-# Create simulator with 10 agents
-sim = Simulator(num_agents=10, world_size=1000)
+from pyrobosimulator import Agent, AgentType, World
 
-# Add terrain
-sim.add_terrain('forest', density=0.3)
-sim.add_terrain('grass', density=0.7)
+world = World("example")
 
-# Run simulation
-results = sim.run(duration=100)
+# Two robots on a collision course, and one that is dropped
+for name, x, vx in (("left", -5.0, 1.0), ("right", 5.0, -1.0)):
+    robot = Agent(name, AgentType.Robot)
+    robot.set_position(x, 0.0, 0.0)
+    robot.set_velocity(vx, 0.0, 0.0)
+    robot.set_collision_radius(0.5)
+    world.add_agent(robot)
 
-# Analyze results
-print(f"Agents spawned: {len(results.agents)}")
-print(f"Collisions detected: {results.collision_count}")
-print(f"Average distance traveled: {results.avg_distance:.2f}m")
+dt = 0.01
+world.set_gravity(0.0, 0.0, 0.0)
+for step in range(1000):
+    world.step(dt)
+    if world.detect_collisions():
+        print(f"The robots meet after {(step + 1) * dt:.2f} s")
+        break
+for agent in world.agents():
+    print(f"  {agent.name()}: x = {agent.position()[0]:+.2f} m")
 
-print("✅ Simulation complete!")
+world = World("drop")
+ball = Agent("ball", AgentType.Robot)
+ball.set_position(0.0, 0.0, 20.0)
+world.add_agent(ball)
+for _ in range(100):
+    world.step(dt)
+height = world.agents()[0].position()[2]
+print(f"After 1 s of free fall from 20 m: {height:.2f} m")

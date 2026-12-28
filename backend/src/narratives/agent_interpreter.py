@@ -9,6 +9,8 @@ from typing import Any, Dict, List, Optional
 
 from anthropic import Anthropic
 
+from src.narratives.claude_client import DEFAULT_MODEL, ask, parse_json
+
 logger = logging.getLogger(__name__)
 
 
@@ -125,14 +127,15 @@ class AgentBehaviorInterpreter:
     behavior primitives that robots can execute.
     """
 
-    def __init__(self, api_key: Optional[str] = None):
+    def __init__(self, api_key: Optional[str] = None, model: str = DEFAULT_MODEL):
         """Initialize interpreter.
 
         Args:
             api_key: Anthropic API key
+            model: Claude model ID
         """
         self._client = Anthropic(api_key=api_key)
-        self._model = "claude-3-5-sonnet-20241022"
+        self._model = model
 
     def interpret_action(
         self,
@@ -192,11 +195,9 @@ Respond with ONE of:
 
 Respond with only the category."""
 
-        response = self._client.messages.create(
-            model=self._model, max_tokens=50, messages=[{"role": "user", "content": prompt}]
-        )
+        answer = ask(self._client, self._model, prompt, effort="low")
 
-        classification = response.content[0].text.strip().lower()
+        classification = answer.strip().lower()
         valid_types = [
             "navigate",
             "pick",
@@ -238,12 +239,10 @@ Return JSON with relevant parameters for {action_type}:
 
 Return only valid JSON."""
 
-        response = self._client.messages.create(
-            model=self._model, max_tokens=500, messages=[{"role": "user", "content": prompt}]
-        )
+        answer = ask(self._client, self._model, prompt)
 
         try:
-            return json.loads(response.content[0].text)
+            return parse_json(answer)
         except json.JSONDecodeError:
             return {"description": description}
 

@@ -1,0 +1,15 @@
+**/__pycache__
+**/*.pyc
+**/*.egg-info
+.env
+config/.env
+.venv
+build/
+dist/
+htmlcov/
+coverage.xml
+sensor_data/
+tests/
+k8s/
+docs/
+MUJOCO_LOG.TXT

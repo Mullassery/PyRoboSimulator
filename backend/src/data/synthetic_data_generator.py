@@ -1,13 +1,18 @@
 """Synthetic Data Generation for PyRoboSimulator - Phase 4.4.
 
 Generates annotated datasets from simulations for training perception models.
-Supports multiple export formats (COCO, YOLO, point clouds).
+Labels come from the recording (the simulator knows what it drew) or from a
+model the application supplies; none are made up. Exports COCO and YOLO.
 """
 
+import io
 import logging
+import time
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from PIL import Image
 
 logger = logging.getLogger(__name__)
 
@@ -32,10 +37,19 @@ class AnnotatedFrame:
     depth_image: Optional[bytes] = None
     segmentation: Optional[bytes] = None
     point_cloud: Optional[bytes] = None
+    #: {"class": name, "bbox": [x1, y1, x2, y2] in pixels, ...}
     bounding_boxes: List[Dict[str, Any]] = None
     keypoints: List[Dict[str, Any]] = None
     instance_masks: Optional[bytes] = None
     metadata: Dict[str, Any] = None
+
+    def image_size(self) -> Tuple[int, int]:
+        """Width and height in pixels, read from the image."""
+        try:
+            with Image.open(io.BytesIO(self.rgb_image)) as image:
+                return image.size
+        except OSError as exc:
+            raise ValueError(f"frame {self.frame_id} has no readable image") from exc
 
 
 @dataclass
@@ -52,90 +66,58 @@ class Dataset:
     creation_timestamp: float
 
 
-class ObjectDetector:
-    """Detects objects in simulation frames."""
-
-    def detect(self, rgb_image: bytes, depth_image: Optional[bytes] = None) -> List[Dict[str, Any]]:
-        """Detect objects in frame.
-
-        Returns:
-            List of bounding boxes with class, confidence, position
-        """
-        # In real implementation: use vision model (YOLO, Mask R-CNN, etc)
-        # For now: mock detections
-        return [
-            {
-                "class": "robot",
-                "confidence": 0.95,
-                "bbox": [10, 20, 100, 150],
-                "area": 13000,
-            },
-            {
-                "class": "obstacle",
-                "confidence": 0.87,
-                "bbox": [200, 50, 280, 200],
-                "area": 24000,
-            },
-        ]
-
-
-class KeypointDetector:
-    """Detects semantic keypoints."""
-
-    def detect(self, rgb_image: bytes) -> List[Dict[str, Any]]:
-        """Detect keypoints.
-
-        Returns:
-            List of keypoints with 2D positions and confidence
-        """
-        # In real implementation: use keypoint model
-        # For now: mock keypoints
-        return [
-            {"class": "robot_center", "x": 55, "y": 85, "confidence": 0.92},
-            {"class": "robot_front", "x": 100, "y": 85, "confidence": 0.89},
-        ]
-
-
-class SegmentationModel:
-    """Semantic and instance segmentation."""
-
-    def segment(self, rgb_image: bytes) -> Dict[str, Any]:
-        """Segment image into semantic regions.
-
-        Returns:
-            Segmentation map and class labels
-        """
-        # In real implementation: use segmentation model
-        return {
-            "semantic_map": b"",  # H×W uint8 with class IDs
-            "instance_map": b"",  # H×W uint32 with instance IDs
-            "class_names": ["background", "robot", "obstacle", "ground"],
-        }
-
-
 class SyntheticDatasetGenerator:
     """Generates annotated synthetic datasets from simulations."""
 
-    def __init__(self):
-        """Initialize generator."""
+    def __init__(
+        self,
+        detector: Optional[Callable[[bytes], List[Dict[str, Any]]]] = None,
+        keypoint_detector: Optional[Callable[[bytes], List[Dict[str, Any]]]] = None,
+        segmenter: Optional[Callable[[bytes], Dict[str, bytes]]] = None,
+    ):
+        """Initialize generator.
+
+        The models label frames that carry no labels of their own.
+
+        Args:
+            detector: PNG image -> bounding boxes
+            keypoint_detector: PNG image -> keypoints
+            segmenter: PNG image -> {"segmentation": ..., "instance_masks": ...}
+        """
         self._dataset_counter = 0
-        self._detector = ObjectDetector()
-        self._keypoint_detector = KeypointDetector()
-        self._segmentation = SegmentationModel()
+        self._detector = detector
+        self._keypoint_detector = keypoint_detector
+        self._segmenter = segmenter
+
+    @staticmethod
+    def _labels(
+        index: int, frame: Dict[str, Any], key: str, model: Optional[Callable[[bytes], Any]]
+    ) -> Any:
+        if frame.get(key) is not None:
+            return frame[key]
+        if model is None:
+            raise ValueError(
+                f"frame {index} has no '{key}' and no model was given to "
+                f"SyntheticDatasetGenerator to produce them"
+            )
+        return model(frame.get("rgb", b""))
 
     def generate_dataset(
         self,
         mission_execution_data: Dict[str, Any],
         format: DatasetFormat = DatasetFormat.COCO,
         include_depth: bool = True,
-        include_segmentation: bool = True,
+        include_segmentation: bool = False,
         include_keypoints: bool = False,
         sample_rate: int = 1,  # Sample every Nth frame
     ) -> Dataset:
         """Generate annotated dataset from mission execution.
 
         Args:
-            mission_execution_data: Recorded mission data (frames, states)
+            mission_execution_data: Recorded mission data. Each entry of
+                "frames" has "rgb" (PNG) and "bounding_boxes", and optionally
+                "depth", "point_cloud", "keypoints", "segmentation" and
+                "instance_masks"
             format: Export format
             include_depth: Include depth images
             include_segmentation: Include segmentation
@@ -144,6 +126,10 @@ class SyntheticDatasetGenerator:
 
         Returns:
             Annotated dataset
+
+        Raises:
+            ValueError: If a requested label is neither recorded nor
+                obtainable from a model
         """
         self._dataset_counter += 1
 
@@ -160,22 +146,17 @@ class SyntheticDatasetGenerator:
             if i % sample_rate != 0:
                 continue
 
-            # Detect objects
-            detections = self._detector.detect(frame_data.get("rgb", b""))
-
-            # Optionally detect keypoints
+            detections = self._labels(i, frame_data, "bounding_boxes", self._detector)
             keypoints = (
-                self._keypoint_detector.detect(frame_data.get("rgb", b""))
+                self._labels(i, frame_data, "keypoints", self._keypoint_detector)
                 if include_keypoints
                 else None
             )
-
-            # Optionally segment
-            segmentation_data = (
-                self._segmentation.segment(frame_data.get("rgb", b""))
-                if include_segmentation
-                else None
-            )
+            segmentation_data: Dict[str, Any] = {}
+            if include_segmentation:
+                found = self._labels(i, frame_data, "segmentation", self._segmenter)
+                recorded = frame_data.get("segmentation") is not None
+                segmentation_data = frame_data if recorded else found
 
             # Create annotated frame
             annotated_frame = AnnotatedFrame(
@@ -183,11 +164,11 @@ class SyntheticDatasetGenerator:
                 timestamp=frame_data.get("timestamp", 0.0),
                 rgb_image=frame_data.get("rgb", b""),
                 depth_image=frame_data.get("depth") if include_depth else None,
-                segmentation=segmentation_data.get("semantic_map") if segmentation_data else None,
+                segmentation=segmentation_data.get("segmentation"),
                 point_cloud=frame_data.get("point_cloud"),
                 bounding_boxes=detections,
                 keypoints=keypoints,
-                instance_masks=segmentation_data.get("instance_map") if segmentation_data else None,
+                instance_masks=segmentation_data.get("instance_masks"),
                 metadata={
                     "robot_pose": frame_data.get("robot_pose"),
                     "environment": mission_execution_data.get("environment"),
@@ -206,7 +187,7 @@ class SyntheticDatasetGenerator:
             format=format,
             scene_info=mission_execution_data.get("scene_info", {}),
             annotations_count=sum(len(f.bounding_boxes or []) for f in frames),
-            creation_timestamp=0.0,
+            creation_timestamp=time.time(),
         )
 
         logger.info(
@@ -215,6 +196,11 @@ class SyntheticDatasetGenerator:
         )
 
         return dataset
+
+    @staticmethod
+    def _classes(dataset: Dataset) -> List[str]:
+        """Class names in the dataset, in the order of their ids."""
+        return sorted({b["class"] for f in dataset.frames for b in f.bounding_boxes or []})
 
     def export_coco(self, dataset: Dataset, output_path: str) -> None:
         """Export dataset in COCO format.
@@ -225,7 +211,8 @@ class SyntheticDatasetGenerator:
         """
         import json
 
-        coco_data = {
+        category_ids = {name: i for i, name in enumerate(self._classes(dataset), start=1)}
+        coco_data: Dict[str, Any] = {
             "info": {
                 "description": dataset.description,
                 "version": "1.0",
@@ -234,34 +221,33 @@ class SyntheticDatasetGenerator:
             "licenses": [{"id": 1, "name": "CC0"}],
             "images": [],
             "annotations": [],
-            "categories": [
-                {"id": 1, "name": "robot"},
-                {"id": 2, "name": "obstacle"},
-            ],
+            "categories": [{"id": i, "name": name} for name, i in category_ids.items()],
         }
 
         annotation_id = 1
 
         for frame in dataset.frames:
-            # Add image
+            width, height = frame.image_size()
             coco_data["images"].append(
                 {
                     "id": frame.frame_id,
                     "file_name": f"frame_{frame.frame_id:06d}.png",
-                    "height": 480,
-                    "width": 640,
+                    "height": height,
+                    "width": width,
                 }
             )
 
             # Add annotations (bounding boxes)
             for bbox in frame.bounding_boxes or []:
+                x1, y1, x2, y2 = bbox["bbox"]
                 coco_data["annotations"].append(
                     {
                         "id": annotation_id,
                         "image_id": frame.frame_id,
-                        "category_id": 1 if bbox["class"] == "robot" else 2,
-                        "bbox": bbox["bbox"],
-                        "area": bbox["area"],
+                        "category_id": category_ids[bbox["class"]],
+                        # COCO boxes are corner and size
+                        "bbox": [x1, y1, x2 - x1, y2 - y1],
+                        "area": bbox.get("area", (x2 - x1) * (y2 - y1)),
                         "iscrowd": 0,
                     }
                 )
@@ -284,34 +270,32 @@ class SyntheticDatasetGenerator:
 
         os.makedirs(output_dir, exist_ok=True)
 
+        class_names = self._classes(dataset)
+        with open(f"{output_dir}/classes.txt", "w") as f:
+            f.writelines(f"{name}\n" for name in class_names)
+
         # YOLO format: one text file per image with normalized bounding boxes
         for frame in dataset.frames:
+            width, height = frame.image_size()
             filename = f"{output_dir}/frame_{frame.frame_id:06d}.txt"
 
             with open(filename, "w") as f:
                 for bbox in frame.bounding_boxes or []:
-                    # Normalize coordinates (0-640, 0-480)
                     x1, y1, x2, y2 = bbox["bbox"]
-                    cx = ((x1 + x2) / 2) / 640.0
-                    cy = ((y1 + y2) / 2) / 480.0
-                    w = (x2 - x1) / 640.0
-                    h = (y2 - y1) / 480.0
-
-                    class_id = 0 if bbox["class"] == "robot" else 1
-
+                    cx = (x1 + x2) / 2 / width
+                    cy = (y1 + y2) / 2 / height
+                    w = (x2 - x1) / width
+                    h = (y2 - y1) / height
+                    class_id = class_names.index(bbox["class"])
                     f.write(f"{class_id} {cx} {cy} {w} {h}\n")
 
         logger.info(f"Exported YOLO dataset to {output_dir}")
 
     def export_tfrecord(self, dataset: Dataset, output_path: str) -> None:
-        """Export dataset as TensorFlow records.
-
-        Args:
-            dataset: Dataset to export
-            output_path: Output file path
-        """
-        # In real implementation: use tensorflow.python.io.tf_record_iterator
-        logger.info(f"Exported TFRecord dataset to {output_path}")
+        """Not available: TFRecord export is not implemented."""
+        raise NotImplementedError(
+            "TFRecord export is not implemented; use export_coco() or export_yolo()."
+        )
 
     def get_dataset_statistics(self, dataset: Dataset) -> Dict[str, Any]:
         """Get dataset statistics.

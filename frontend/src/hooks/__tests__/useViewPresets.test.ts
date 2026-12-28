@@ -2,7 +2,7 @@
  * Tests for useViewPresets hook
  */
 
-import { renderHook, act } from '@testing-library/react'
+import { renderHook, act, waitFor } from '@testing-library/react'
 import * as THREE from 'three'
 import { useViewPresets } from '../useViewPresets'
 import { PresetManager } from '../../services/presetManager'
@@ -41,7 +41,7 @@ describe('useViewPresets', () => {
   })
 
   describe('applyPreset', () => {
-    test('should apply a preset to the camera', () => {
+    test('should apply a preset to the camera', async () => {
       const { result } = renderHook(() =>
         useViewPresets({ camera, cameraTarget })
       )
@@ -50,10 +50,8 @@ describe('useViewPresets', () => {
         result.current.applyPreset('top')
       })
 
-      setTimeout(() => {
-        // Animation should complete
-        expect(camera.position.y).toBeCloseTo(300, 0)
-      }, 1100)
+      await waitFor(() => expect(camera.position.y).toBeCloseTo(300, 0), { timeout: 3000 })
+      expect(camera.position.x).toBeCloseTo(0, 0)
     })
 
     test('should return false for non-existent preset', () => {

@@ -64,7 +64,7 @@ def apply_radial_distortion(image: np.ndarray, k1: float, k2: float) -> np.ndarr
         + image[y1, x1] * dx * dy
     )
 
-    return result.astype(image.dtype)
+    return np.asarray(result, dtype=image.dtype)
 
 
 def apply_motion_blur(
@@ -109,7 +109,7 @@ def apply_motion_blur(
     for c in range(image.shape[2]):
         result[:, :, c] = signal.convolve2d(image[:, :, c], kernel, mode="same", boundary="fill")
 
-    return np.clip(result, 0, 255).astype(image.dtype)
+    return np.asarray(np.clip(result, 0, 255), dtype=image.dtype)
 
 
 def apply_color_grading(image: np.ndarray, preset: str) -> np.ndarray:
@@ -143,7 +143,7 @@ def apply_color_grading(image: np.ndarray, preset: str) -> np.ndarray:
         result[:, :, 1] *= 1.1  # Green slight boost
         result[:, :, 2] *= 0.6  # Blue reduction
 
-    return np.clip(result, 0, 255).astype(image.dtype)
+    return np.asarray(np.clip(result, 0, 255), dtype=image.dtype)
 
 
 def add_gaussian_noise(
@@ -169,7 +169,7 @@ def add_gaussian_noise(
 
     noise = (rng or np.random).normal(0, sigma, array.shape)
     result = array.astype(np.float32) + noise
-    return np.clip(result, value_min, value_max).astype(array.dtype)
+    return np.asarray(np.clip(result, value_min, value_max), dtype=array.dtype)
 
 
 def quantize(array: np.ndarray, step: float) -> np.ndarray:

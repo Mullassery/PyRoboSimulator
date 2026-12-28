@@ -18,8 +18,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from src.config.settings import Settings
 from src.models.manifest import ScenarioManifest
 from src.services.auth import get_current_user_id
+from src.services.scenario_runner import confine_assets
 
 router = APIRouter(prefix="/sessions", tags=["Sessions"])
 
@@ -65,7 +67,7 @@ async def _run_session(record: dict) -> None:
 
         def run_blocking() -> str:
             manifest = record["manifest"]
-            runner = ScenarioRunner.from_manifest(manifest)
+            runner = ScenarioRunner.from_manifest(record["runnable"])
             rec_path = os.path.join(tempfile.gettempdir(), f"roboreco_{record['id']}.mcap")
             with RoboRecoRecorder(
                 rec_path, manifest=manifest, calibrations=runner.calibrations()
@@ -97,6 +99,10 @@ async def create_session(
 ) -> dict:
     """Start a headless manifest-driven session; returns immediately."""
     manifest = _parse_manifest(req.manifest_yaml)
+    try:
+        runnable = confine_assets(manifest, Settings().ASSET_DIR)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     session_id = f"sess-{uuid.uuid4().hex[:12]}"
     steps = req.steps if req.steps is not None else _default_steps(manifest)
     record = {
@@ -105,6 +111,7 @@ async def create_session(
         "scenario_id": manifest.scenario_id,
         "world_id": manifest.world_id,
         "manifest": manifest,
+        "runnable": runnable,
         "status": "running",
         "steps_requested": steps,
         "steps_done": 0,

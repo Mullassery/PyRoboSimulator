@@ -4,10 +4,56 @@ import base64
 import io
 import math
 from dataclasses import dataclass
-from typing import Optional
+from functools import partial
+from typing import Any, Callable, Optional
 
 import numpy as np
 from PIL import Image
+
+from src.sensors.noise_models import AMBIENT_TEMP_C, ENTITY_TEMPS_C, ThermalEmissivityModel
+from src.services.scene_geometry import (
+    NO_BOXES,
+    NOTHING,
+    Boxes,
+    RoutePlanner,
+    View,
+    boxes_from_obstacles,
+    boxes_nearby,
+    camera_view,
+    cast_rays,
+    clear_segments,
+    close_pairs,
+    containing_box,
+    depth_image,
+    grow,
+    slide_along,
+)
+
+#: Height of an agent's LiDAR and cameras above its position (metres).
+SENSOR_HEIGHT = 1.0
+
+#: How far the RGB and thermal cameras see (metres).
+_CAMERA_RANGE = 10_000.0
+
+#: Shutter time of the RGB camera (seconds), which decides its motion blur.
+_EXPOSURE = 1 / 60
+
+#: Pictures averaged over an exposure.
+_BLUR_SAMPLES = 5
+
+
+@dataclass(frozen=True)
+class Surface:
+    """What something looks like to the RGB and thermal cameras."""
+
+    rgb: tuple[int, int, int]
+    temperature: float  # Celsius
+    material: str  # a key of ThermalEmissivityModel.MATERIAL_EMISSIVITY
+
+
+SKY = Surface((135, 180, 225), AMBIENT_TEMP_C, "sky")
+GROUND_SURFACE = Surface((95, 95, 90), AMBIENT_TEMP_C, "asphalt")
+WALL = Surface((170, 120, 95), ENTITY_TEMPS_C["obstacle"], "building")
 
 
 @dataclass
@@ -43,7 +89,7 @@ class Vector3:
 
     def distance_to(self, other: "Vector3") -> float:
         """Calculate distance to another point."""
-        return ((self.x - other.x) ** 2 + (self.y - other.y) ** 2 + (self.z - other.z) ** 2) ** 0.5
+        return math.dist((self.x, self.y, self.z), (other.x, other.y, other.z))
 
 
 @dataclass
@@ -65,9 +111,17 @@ class Agent:
         """Initialize agent after dataclass creation."""
         self._rgb_frame_count = 0
         self._lidar_frame_count = 0  # For reproducible per-frame lidar randomness
-        self.trajectory: list = []  # List of (x, y) positions over time
+        self.trajectory: list[Any] = []  # List of (x, y) positions over time
         self._prev_reached_goal: bool = False  # Track previous goal state for edge detection
-        self._prev_depth_map: Optional[np.ndarray] = None  # For temporal filtering
+        self._prev_depth_map: Optional[np.ndarray[Any, Any]] = None  # For temporal filtering
+        # What this agent's sensors can see; an engine points it at its world.
+        # On its own, an agent stands on empty ground.
+        self.surroundings: Callable[[], Boxes] = lambda: NO_BOXES
+        # What those boxes look like, in the same order; walls if it runs out.
+        self.appearances: Callable[[], list[Surface]] = lambda: []
+        self._heading = 0.0  # camera direction, kept while standing still
+        self._route: list[Any] = []  # turning points still ahead, then the goal
+        self._touching: set[int] = set()  # obstacles touched in the last step
         self.seed_noise(0)
 
     def seed_noise(self, seed: int) -> None:
@@ -77,6 +131,18 @@ class Agent:
         process could advance or reseed.
         """
         self._noise = np.random.default_rng((seed, self.id))
+        # How far off this agent's thermal camera is, in calibration errors.
+        self._thermal_bias = float(np.random.default_rng((seed, self.id, 7919)).normal())
+
+    def sensor_origin(self) -> np.ndarray[Any, Any]:
+        """Where the agent's LiDAR and cameras are."""
+        return np.array([self.position.x, self.position.y, self.position.z + SENSOR_HEIGHT])
+
+    def heading(self) -> float:
+        """Direction of travel (radians from +x); the last one while standing."""
+        if math.hypot(self.velocity.x, self.velocity.y) > 1e-6:
+            self._heading = math.atan2(self.velocity.y, self.velocity.x)
+        return self._heading
 
     def generate_lidar_cloud(
         self,
@@ -84,8 +150,11 @@ class Agent:
         beam_spread: float = 0.1,
         multipath_probability: float = 0.05,
         add_temporal_jitter: bool = True,
-    ) -> list:
-        """Generate synthetic lidar point cloud with realistic effects.
+    ) -> list[Any]:
+        """Scan the surroundings: obstacles, other agents and the ground.
+
+        Points are relative to the sensor, `SENSOR_HEIGHT` above the agent, in
+        world axes. A beam that meets nothing gives a point at maximum range.
 
         Args:
             rain_intensity: Rain intensity (0-1, where 1 = 80% point loss)
@@ -117,72 +186,36 @@ class Agent:
         rng = np.random.default_rng(seed)
         self._lidar_frame_count += 1
 
-        points = []
+        vertical = np.repeat(-15 + np.arange(num_layers) / num_layers * 30, num_rays)
+        horizontal = np.tile(np.arange(num_rays) / num_rays * 360, num_layers)
 
-        for layer_idx in range(num_layers):
-            # Vertical angle for this layer (-15 to +15 degrees)
-            vertical_angle = -15 + (layer_idx / num_layers) * 30
+        # Rain loses beams: at intensity 1.0, about 80% of them.
+        if rain_intensity > 0:
+            kept = rng.random(len(vertical)) >= rain_intensity * 0.8
+            vertical, horizontal = vertical[kept], horizontal[kept]
+        if beam_spread > 0:
+            horizontal = horizontal + rng.normal(0, beam_spread, len(horizontal))
 
-            for ray_idx in range(num_rays):
-                # Horizontal angle for this ray (0 to 360 degrees)
-                horizontal_angle = (ray_idx / num_rays) * 360
+        def directions(
+            vert_deg: np.ndarray[Any, Any], horz_deg: np.ndarray[Any, Any]
+        ) -> np.ndarray[Any, Any]:
+            vert, horz = np.radians(vert_deg), np.radians(horz_deg)
+            flat = np.cos(vert)
+            return np.column_stack([flat * np.cos(horz), flat * np.sin(horz), np.sin(vert)])
 
-                # Check rain occlusion (stochastic based on intensity)
-                if rain_intensity > 0:
-                    # Rain causes point loss: probability increases with intensity
-                    # At 1.0 intensity, ~80% of points are lost
-                    rain_drop_prob = rain_intensity * 0.8
-                    if rng.random() < rain_drop_prob:
-                        continue  # Skip this ray (rain occlusion)
+        beams = directions(vertical, horizontal)
+        distance = cast_rays(self.surroundings(), self.sensor_origin(), beams, max_range)
+        if add_temporal_jitter:  # 1% range noise, different every frame
+            distance = distance + rng.normal(0, 0.01 * distance)
+        points = beams * distance[:, None]
 
-                # Base distance with agent position influence
-                distance = rng.uniform(5, max_range)
-                distance_mod = 20 + (self.position.x / 1000) * 30
-                distance = np.clip(distance + distance_mod, 5, max_range)
+        # Multi-path: a false echo from a ground bounce, slightly off-angle.
+        if multipath_probability > 0:
+            echo = rng.random(len(points)) < multipath_probability
+            bounced = directions(-vertical[echo], horizontal[echo] + rng.normal(0, 2, echo.sum()))
+            points = np.vstack([points, bounced * (distance[echo] * 0.8)[:, None]])
 
-                # Apply beam spread (angular noise)
-                if beam_spread > 0:
-                    # Add small random angle to each ray
-                    spread_angle = rng.normal(0, beam_spread)
-                    horizontal_angle += spread_angle
-
-                # Add temporal jitter (frame-to-frame noise)
-                if add_temporal_jitter:
-                    distance += rng.normal(0, 0.01 * distance)  # 1% jitter
-
-                # Convert spherical to cartesian coordinates
-                vert_rad = np.radians(vertical_angle)
-                horz_rad = np.radians(horizontal_angle)
-
-                x = distance * np.cos(vert_rad) * np.cos(horz_rad)
-                y = distance * np.cos(vert_rad) * np.sin(horz_rad)
-                z = distance * np.sin(vert_rad)
-
-                points.append([float(x), float(y), float(z)])
-
-                # Multi-path returns (secondary reflections from ground)
-                if multipath_probability > 0 and rng.random() < multipath_probability:
-                    # Secondary return from ground (~80% of primary distance)
-                    secondary_distance = distance * 0.8
-                    # Slightly different angle (simulating ground reflection)
-                    reflect_angle = horizontal_angle + rng.normal(0, 2)
-                    reflect_vert = -vertical_angle  # Bounce from ground
-
-                    x2 = (
-                        secondary_distance
-                        * np.cos(np.radians(reflect_vert))
-                        * np.cos(np.radians(reflect_angle))
-                    )
-                    y2 = (
-                        secondary_distance
-                        * np.cos(np.radians(reflect_vert))
-                        * np.sin(np.radians(reflect_angle))
-                    )
-                    z2 = secondary_distance * np.sin(np.radians(reflect_vert))
-
-                    points.append([float(x2), float(y2), float(z2)])
-
-        return points
+        return list(points.tolist())
 
     def generate_depth_map(
         self,
@@ -191,7 +224,11 @@ class Agent:
         quantization: float = 0.001,
         temporal_filter: bool = True,
     ) -> str:
-        """Generate synthetic depth map with realistic sensor effects (float32 base64 encoded).
+        """Depth image of the surroundings with sensor effects (float32, base64).
+
+        A level camera with a 90-degree field of view looks along the agent's
+        heading, `SENSOR_HEIGHT` above it. Values are metres along the viewing
+        axis; `max_range` where there is nothing.
 
         Args:
             min_range: Minimum detectable range (meters, default 0.1m)
@@ -202,21 +239,9 @@ class Agent:
         Returns:
             Base64-encoded depth map (512x512 float32 array)
         """
-        # Create depth map based on agent position (simulates distance variation)
-        width, height = 512, 512
-
-        # Vectorized depth map generation
-        cx, cy = width // 2, height // 2
-        yy, xx = np.mgrid[0:height, 0:width]
-        dx = (xx - cx) / width
-        dy = (yy - cy) / height
-
-        # Distance from center increases with position
-        depth_map = np.sqrt(dx**2 + dy**2) * max_range
-
-        # Add based on agent position (simulated parallax)
-        depth_map += (self.position.x / 1000) * 50
-        depth_map = np.clip(depth_map, min_range, max_range).astype(np.float32)
+        depth_map = depth_image(
+            self.surroundings(), self.sensor_origin(), self.heading(), 512, max_range
+        )
 
         # Apply depth sensor effects
         depth_map = self._apply_depth_sensor_effects(
@@ -234,12 +259,12 @@ class Agent:
 
     def _apply_depth_sensor_effects(
         self,
-        depth_map: np.ndarray,
+        depth_map: np.ndarray[Any, Any],
         min_range: float = 0.1,
         max_range: float = 300.0,
         quantization: float = 0.001,
         temporal_filter: bool = True,
-    ) -> np.ndarray:
+    ) -> np.ndarray[Any, Any]:
         """Apply realistic depth camera sensor effects.
 
         Args:
@@ -254,7 +279,7 @@ class Agent:
         """
         from services.sensor_effects import quantize
 
-        result = depth_map.astype(np.float32)
+        result: np.ndarray[Any, Any] = depth_map.astype(np.float32)
 
         # 1. Near/far clip plane enforcement
         result = np.clip(result, min_range, max_range)
@@ -268,11 +293,7 @@ class Agent:
         # 3. Clip to valid range after noise
         result = np.clip(result, min_range, max_range)
 
-        # 4. Quantization (1mm steps default)
-        if quantization > 0:
-            result = quantize(result, quantization)
-
-        # 5. Edge artifact simulation (higher uncertainty at depth discontinuities)
+        # 4. Edge artifact simulation (higher uncertainty at depth discontinuities)
         # Vectorized edge detection using numpy gradient
         gradient_y, gradient_x = np.gradient(result)
         gradient_mag = np.sqrt(gradient_x**2 + gradient_y**2)
@@ -287,6 +308,11 @@ class Agent:
                 result[edge_mask] + edge_noise[edge_mask], min_range, max_range
             )
 
+        # 5. Quantization (1mm steps default), last so that every pixel is a
+        # whole number of steps; rounding up must not leave the range
+        if quantization > 0:
+            result = np.clip(quantize(result, quantization), min_range, max_range)
+
         # 6. Temporal filtering (frame averaging with previous frame)
         if temporal_filter and self._prev_depth_map is not None:
             # Simple exponential moving average (alpha=0.3)
@@ -298,30 +324,91 @@ class Agent:
 
         return result
 
+    def _look(
+        self,
+        width: int,
+        height: int,
+        fov: float = 90.0,
+        fov_vertical: Optional[float] = None,
+        ahead: float = 0.0,
+    ) -> tuple[View, list[Surface]]:
+        """The camera's view, and the surface for each `View.surface` + 2.
+
+        `ahead` moves the camera that many metres forward.
+        """
+        boxes = self.surroundings()
+        heading = self.heading()
+        forward = np.array([math.cos(heading), math.sin(heading), 0.0])
+        view = camera_view(
+            boxes,
+            self.sensor_origin() + ahead * forward,
+            heading,
+            width,
+            height,
+            _CAMERA_RANGE,
+            fov,
+            fov_vertical,
+        )
+        known = self.appearances()[: len(boxes[0])]
+        return view, [SKY, GROUND_SURFACE, *known, *[WALL] * (len(boxes[0]) - len(known))]
+
+    def surface(self) -> Surface:
+        """What this agent looks like to others: its state gives its colour."""
+        kind = {"pedestrian": "human", "person": "human"}.get(self.agent_type, self.agent_type)
+        material = {"human": "person", "vehicle": "car"}.get(kind, "default")
+        temperature = ENTITY_TEMPS_C.get(kind, AMBIENT_TEMP_C)
+        return Surface(self._get_color_by_state(), temperature, material)
+
+    def picture(
+        self,
+        width: int,
+        height: int,
+        fov: float = 90.0,
+        fov_vertical: Optional[float] = None,
+        exposure: float = 0.0,
+    ) -> np.ndarray[Any, Any]:
+        """What the RGB camera looks at (H×W×3 float32, 0-255), without sensor effects.
+
+        While the shutter is open for `exposure` seconds the camera moves with
+        the agent, which blurs what is near. The motion of others is left out.
+        """
+        travel = math.hypot(self.velocity.x, self.velocity.y) * exposure
+        moments = np.linspace(0, travel, _BLUR_SAMPLES).tolist() if travel > 0 else [0.0]
+        total = np.zeros((height, width, 3), dtype=np.float32)
+        for ahead in moments:
+            view, surfaces = self._look(width, height, fov, fov_vertical, ahead)
+            colors = np.array([s.rgb for s in surfaces], dtype=np.float32)
+            light = np.where(view.surface == NOTHING, 1.0, 0.4 + 0.6 * view.light)
+            total += colors[view.surface - NOTHING] * light[..., None].astype(np.float32)
+        return np.asarray(total / len(moments))
+
+    def temperatures(
+        self, width: int, height: int, fov: float = 90.0, fov_vertical: Optional[float] = None
+    ) -> np.ndarray[Any, Any]:
+        """Apparent temperatures the thermal camera looks at (H×W, Celsius), exact."""
+        view, surfaces = self._look(width, height, fov, fov_vertical)
+        model = ThermalEmissivityModel(AMBIENT_TEMP_C)
+        apparent = [
+            model.apparent_temperature(s.temperature, s.material, AMBIENT_TEMP_C) for s in surfaces
+        ]
+        return np.asarray(np.array(apparent)[view.surface - NOTHING])
+
     def generate_rgb_frame(self, iso: int = 100, color_grading: str = "daylight") -> str:
-        """Generate synthetic RGB frame with realistic sensor effects (JPEG encoded in base64).
+        """Picture of the surroundings with sensor effects (JPEG, base64).
+
+        The camera is where the depth camera is and looks the same way, 90
+        degrees wide. Obstacles, other agents (as boxes, coloured by their
+        state) and the ground are plain surfaces lit by the sun; there are no
+        textures or shadows.
 
         Args:
             iso: ISO sensitivity (100, 400, 1600, 3200) - higher = more noise
             color_grading: Preset ("daylight", "night", "thermal_tint", "none")
 
         Returns:
-            Base64-encoded JPEG image with sensor artifacts
+            Base64-encoded JPEG image (640x480) with sensor artifacts
         """
-        # Create synthetic RGB image based on agent state
-        width, height = 640, 480
-        color = self._get_color_by_state()
-
-        # Create gradient image. Vectorized: the previous per-row Python
-        # loop (480 iterations, each building a fresh 3-element Python list)
-        # was the dominant cost of generate_rgb_frame() -- ~40ms/frame here,
-        # blowing well past get_all_agents_rgb_frames()'s <100ms-for-5-agents
-        # budget. Same truncating int() semantics as before, just computed
-        # for the whole column at once.
-        row_fraction = (np.arange(height, dtype=np.float32) / height)[:, None]  # (height, 1)
-        channel_scale = np.array(color, dtype=np.float32)[None, :]  # (1, 3)
-        gradient_column = (row_fraction * channel_scale).astype(np.uint8)  # (height, 3)
-        img_array = np.repeat(gradient_column[:, None, :], width, axis=1)
+        img_array = self.picture(640, 480, exposure=_EXPOSURE)
 
         # Apply sensor effects
         img_array = self._apply_sensor_effects(img_array, iso=iso, color_grading=color_grading)
@@ -338,12 +425,15 @@ class Agent:
         return base64_str
 
     def _apply_sensor_effects(
-        self, img_array: np.ndarray, iso: int = 100, color_grading: str = "daylight"
-    ) -> np.ndarray:
-        """Apply realistic RGB camera sensor effects.
+        self,
+        img_array: np.ndarray[Any, Any],
+        iso: int = 100,
+        color_grading: str = "daylight",
+    ) -> np.ndarray[Any, Any]:
+        """Apply realistic RGB camera sensor effects, in the order light meets them.
 
         Args:
-            img_array: Input RGB image (H×W×3 uint8)
+            img_array: Input RGB image (H×W×3, 0-255)
             iso: ISO sensitivity (100-3200)
             color_grading: Preset ("daylight", "night", "thermal_tint", "none")
 
@@ -353,29 +443,20 @@ class Agent:
         from services.sensor_effects import (
             add_gaussian_noise,
             apply_color_grading,
-            apply_motion_blur,
             apply_radial_distortion,
         )
 
         result = img_array.astype(np.float32)
 
-        # 1. ISO-based Gaussian noise (higher ISO = more noise)
+        # 1. Lens distortion (slight barrel distortion)
+        result = apply_radial_distortion(result, k1=0.05, k2=0.01)
+
+        # 2. ISO-based Gaussian noise (higher ISO = more noise)
         iso_noise_map = {100: 3.0, 400: 8.0, 1600: 20.0, 3200: 45.0}
         noise_sigma = iso_noise_map.get(iso, 3.0)
         result = add_gaussian_noise(result, noise_sigma, 0, 255, rng=self._noise)
 
-        # 2. Lens distortion (slight barrel distortion)
-        result = apply_radial_distortion(result, k1=0.05, k2=0.01)
-
-        # 3. Motion blur based on velocity magnitude
-        speed = self.velocity.magnitude()
-        if speed > 0.1:
-            # Normalize velocity to get direction
-            vel_norm = self.velocity.normalize()
-            direction = (vel_norm.x, vel_norm.y)
-            result = apply_motion_blur(result, speed, direction, max_kernel=15)
-
-        # 4. Color grading preset
+        # 3. Color grading preset
         result = apply_color_grading(result.astype(np.uint8), color_grading)
 
         return result.astype(np.uint8)
@@ -383,126 +464,30 @@ class Agent:
     def generate_thermal_image(
         self, min_temp: float = -20.0, max_temp: float = 60.0, calibration_error: float = 2.0
     ) -> str:
-        """Generate synthetic thermal image with realistic sensor effects (float32 base64 encoded).
+        """Apparent temperature of the surroundings (float32, Celsius, base64).
+
+        Same camera position and direction as `generate_rgb_frame`. Each
+        surface has one temperature, seen through its material's emissivity;
+        the sky and the ground are at ambient temperature.
 
         Args:
             min_temp: Minimum temperature range (Celsius, default -20°C)
             max_temp: Maximum temperature range (Celsius, default +60°C)
-            calibration_error: Sensor calibration uncertainty (±degrees)
+            calibration_error: Typical offset of a camera (degrees). Each
+                agent's camera is off by its own fixed amount.
 
         Returns:
             Base64-encoded thermal image (256x256 float32 array)
         """
-        width, height = 256, 256
-
-        # Vectorized thermal map generation
-        yy, xx = np.mgrid[0:height, 0:width]
-        cx, cy = width // 2, height // 2
-
-        dx = (xx - cx) / width
-        dy = (yy - cy) / height
-        distance = np.sqrt(dx**2 + dy**2)
-
-        # Generate temperature map based on distance and agent position.
-        # On-axis (image center) pixels subtend the largest solid angle, so
-        # they receive the most thermal radiation and read hottest; the
-        # off-axis falloff toward the edges is the "view factor". The radial
-        # term must therefore *decrease* with distance from the center --
-        # the previous `distance * range` did the opposite, making the center
-        # the coolest point and contradicting both the view-factor physics
-        # and the effect applied in `_apply_thermal_effects`.
-        base_temp = 20.0  # Baseline room temperature
-        max_distance = np.sqrt(0.5**2 + 0.5**2)  # Normalized corner distance
-        distance_effect = (max_distance - distance) * (max_temp - min_temp) / 2
-        thermal_map = base_temp + distance_effect + (self.position.x / 1000) * 10
-
-        # Apply material-based emissivity variation
-        thermal_map = self._apply_thermal_effects(
-            thermal_map, min_temp=min_temp, max_temp=max_temp, calibration_error=calibration_error
-        )
+        thermal_map = self.temperatures(256, 256)
+        thermal_map = thermal_map + self._thermal_bias * calibration_error
+        thermal_map = thermal_map + self._noise.normal(0, 0.2, thermal_map.shape)
+        thermal_map = np.clip(thermal_map, min_temp, max_temp)
 
         # Encode as base64
         thermal_bytes = thermal_map.astype(np.float32).tobytes()
         base64_str = base64.b64encode(thermal_bytes).decode("utf-8")
         return base64_str
-
-    def _apply_thermal_effects(
-        self,
-        thermal_map: np.ndarray,
-        min_temp: float = -20.0,
-        max_temp: float = 60.0,
-        calibration_error: float = 2.0,
-    ) -> np.ndarray:
-        """Apply realistic thermal camera sensor effects.
-
-        Args:
-            thermal_map: Input temperature map (H×W float32, °C)
-            min_temp: Temperature range minimum
-            max_temp: Temperature range maximum
-            calibration_error: Calibration uncertainty (±degrees)
-
-        Returns:
-            Thermal map with applied effects (float32, °C)
-        """
-        result = thermal_map.astype(np.float32)
-
-        # 1. Material emissivity variation (11 materials with different values)
-        # Create spatial patches with different emissivity
-        material_emissivity = {
-            "asphalt": 0.95,  # High thermal absorption
-            "concrete": 0.92,  # High
-            "metal": 0.15,  # Very low
-            "glass": 0.85,  # High
-            "water": 0.98,  # Very high
-            "grass": 0.90,  # High
-            "bark": 0.94,  # High
-            "leaves": 0.96,  # High
-            "soil": 0.93,  # High
-            "plastic": 0.85,  # Medium
-            "brick": 0.93,  # High
-        }
-
-        h, w = result.shape
-        # Divide into regions with different materials
-        materials_list = list(material_emissivity.items())
-        num_materials = len(materials_list)
-
-        # Create material patches horizontally
-        patch_w = w // num_materials
-
-        for mat_idx, (material, emissivity) in enumerate(materials_list):
-            x_start = mat_idx * patch_w
-            x_end = (mat_idx + 1) * patch_w if mat_idx < num_materials - 1 else w
-
-            # Apply emissivity factor (scale apparent temperature)
-            # Lower emissivity = lower apparent temperature (scale down less, but visible effect)
-            # Modulate around baseline, not multiply from zero
-            base_offset = (max_temp + min_temp) / 2
-            result[:, x_start:x_end] = (
-                result[:, x_start:x_end] - base_offset
-            ) * emissivity + base_offset
-
-        # 2. View factor effect (directional sensitivity)
-        # Simulate that viewing angle affects measurement
-        yy, xx = np.mgrid[0:h, 0:w]
-        center_dist = np.sqrt((yy - h / 2) ** 2 + (xx - w / 2) ** 2) / max(h, w)
-        view_factor = 0.8 + 0.2 * (1 - center_dist)  # Reduce at edges (off-axis)
-
-        result = result * view_factor
-
-        # 3. Temperature range clipping and calibration
-        result = np.clip(result, min_temp, max_temp)
-
-        # 4. Calibration error (±2°C uncertainty)
-        if calibration_error > 0:
-            calib_offset = self._noise.normal(0, calibration_error, result.shape)
-            result = np.clip(result + calib_offset, min_temp, max_temp)
-
-        # 5. Sensor noise (thermal sensor noise, ~0.2°C)
-        thermal_noise = self._noise.normal(0, 0.2, result.shape)
-        result = np.clip(result + thermal_noise, min_temp, max_temp)
-
-        return result
 
     def _get_color_by_state(self) -> tuple[int, int, int]:
         """Get RGB color based on agent state."""
@@ -610,7 +595,7 @@ class Event:
         timestamp: float,
         event_type: str,
         agent_ids: Optional[list[int]] = None,
-        data: Optional[dict] = None,
+        data: Optional[dict[str, Any]] = None,
     ):
         """Initialize event."""
         self.id: Optional[int] = None  # assigned by SimulationEngine._next_event_id
@@ -662,7 +647,7 @@ class SimulationEngine:
         self.step_count = 0
         self.agents: dict[int, Agent] = {}
         self.events: list[Event] = []
-        self.obstacles: list = []
+        self.obstacles: list[Any] = []
         self._next_event_id: int = 0  # Monotonic event ID counter
 
         # Statistics
@@ -672,6 +657,11 @@ class SimulationEngine:
 
         self._spawn_agents()
         self._spawn_obstacles()
+        self._planners: dict[float, RoutePlanner] = {}  # by agent radius
+        self._clear_spawn_points()
+        for agent in self.agents.values():
+            agent.surroundings = partial(self._visible_to, agent)
+            agent.appearances = partial(self._appearances_to, agent)
 
     def _spawn_agents(self) -> None:
         """Spawn agents randomly in world."""
@@ -716,6 +706,132 @@ class SimulationEngine:
             }
             self.obstacles.append(obstacle)
 
+    def _clear_spawn_points(self) -> None:
+        """Move agents and goals that landed inside an obstacle out of it."""
+        walls = boxes_from_obstacles(self.obstacles)
+        rng = np.random.RandomState(self.seed)
+        for agent in self.agents.values():
+            solid = grow(walls, agent.collision_radius)
+            for point in (agent.position, agent.goal):
+                tries = 0
+                while point is not None and containing_box(solid, point.x, point.y) is not None:
+                    if tries == 1000:
+                        raise ValueError(
+                            "the obstacles leave no room for agents; use a larger world "
+                            "or fewer obstacles"
+                        )
+                    point.x = rng.uniform(self.x_min, self.x_max)
+                    point.y = rng.uniform(self.y_min, self.y_max)
+                    tries += 1
+
+    def _visible_to(self, agent: Agent) -> Boxes:
+        """Everything solid that an agent's sensors can see."""
+        lo, hi = boxes_from_obstacles(self.obstacles)
+        others = [a for a in self.agents.values() if a is not agent]
+        if not others:
+            return lo, hi
+        centre = np.array([[a.position.x, a.position.y, a.position.z] for a in others])
+        radius = np.array([[a.collision_radius] for a in others])
+        # An agent stands on its position: twice its radius tall and wide.
+        base = centre - radius * [1, 1, 0]
+        return np.vstack([lo, base]), np.vstack([hi, base + 2 * radius])
+
+    def _appearances_to(self, agent: Agent) -> list[Surface]:
+        """What the boxes of `_visible_to` look like, in the same order."""
+        others = [a.surface() for a in self.agents.values() if a is not agent]
+        return [WALL] * len(self.obstacles) + others
+
+    def _planner(self, radius: float, walls: Boxes) -> RoutePlanner:
+        planner = self._planners.get(radius)
+        if planner is None or not np.array_equal(planner.walls, walls):
+            bounds = (self.x_min, self.x_max, self.y_min, self.y_max)
+            planner = self._planners[radius] = RoutePlanner(walls, bounds)
+        return planner
+
+    def _steer(self, agent: Agent, walls: Boxes, way_is_free: bool, force: float) -> None:
+        """Accelerate toward the goal, going around whatever is in the way.
+
+        Args:
+            way_is_free: Whether the agent's next point is in plain sight.
+        """
+        if agent.goal is None or agent.reached_goal or (way_is_free and not agent._route):
+            agent.move_towards_goal(force)
+            return
+        here, goal = (agent.position.x, agent.position.y), (agent.goal.x, agent.goal.y)
+        if not way_is_free or agent._route[-1] != goal:
+            # No way there at all: head for the goal and stop at the wall.
+            route = self._planner(agent.collision_radius, walls).route(here, goal)
+            agent._route = route or [goal]
+        elif len(agent._route) > 1 and math.dist(here, agent._route[0]) < 1.0:
+            agent._route.pop(0)
+
+        if agent.position.distance_to(agent.goal) < 1.0:
+            agent.move_towards_goal(force)  # arrives
+            return
+        # Slow down in time for the next turn instead of overshooting it.
+        x, y = agent._route[0]
+        way = Vector3(x, y, agent.goal.z) - agent.position
+        speed = min(agent.max_velocity, math.sqrt(force * way.magnitude()))
+        change = way.normalize() * speed - agent.velocity
+        wanted = change * (1.0 / self.timestep)
+        if wanted.magnitude() > force:
+            wanted = wanted.normalize() * force
+        agent.apply_force(wanted)
+
+    def _move(self, agents: list[Agent], walls: Boxes, step_events: list[Event]) -> None:
+        """Steer and advance agents of one size, whose limits are ``walls``."""
+        old = np.array([[a.position.x, a.position.y] for a in agents])
+        ahead = [a._route[0] if a._route else (a.goal.x, a.goal.y) if a.goal else p
+                 for a, p in zip(agents, old)]  # fmt: skip
+        free = clear_segments(walls, old, np.array(ahead, dtype=float))
+        for agent, way_is_free in zip(agents, free):
+            self._steer(agent, walls, bool(way_is_free), force=2.0)
+            agent.update_physics(self.timestep)
+            agent.clamp_position(self.x_min, self.x_max, self.y_min, self.y_max)
+
+        new = np.array([[a.position.x, a.position.y] for a in agents])
+        for index, near in enumerate(boxes_nearby(walls, old, new)):
+            agent = agents[index]
+            if not near:
+                agent._touching.clear()
+                continue
+            for hit in self._stop_at_walls(agent, walls, (old[index, 0], old[index, 1])):
+                self.total_collisions += 1
+                self._record(
+                    step_events,
+                    "collision",
+                    [agent.id],
+                    {
+                        "position": {"x": agent.position.x, "y": agent.position.y},
+                        "obstacle_id": self.obstacles[hit]["id"],
+                    },
+                )
+
+    def _stop_at_walls(self, agent: Agent, walls: Boxes, old: tuple[float, float]) -> list[int]:
+        """Keep a step from ending in, or passing through, an obstacle.
+
+        The agent slides along the wall. Returns the obstacles newly touched.
+        """
+        x, hit_x = slide_along(walls, 0, old[0], agent.position.x, old[1])
+        y, hit_y = slide_along(walls, 1, old[1], agent.position.y, x)
+        agent.position.x, agent.position.y = float(x), float(y)
+        if hit_x is not None:
+            agent.velocity.x = 0.0
+        if hit_y is not None:
+            agent.velocity.y = 0.0
+        touching = {hit for hit in (hit_x, hit_y) if hit is not None}
+        new = sorted(touching - agent._touching)
+        agent._touching = touching
+        return new
+
+    def _record(
+        self, events: list[Event], event_type: str, agents: list[Any], data: dict[str, Any]
+    ) -> None:
+        event = Event(self.current_time, event_type, agents, data)
+        event.id = self._next_event_id
+        self._next_event_id += 1
+        events.append(event)
+
     def _update_agent_states(self) -> None:
         """Update agent states based on motion and status."""
         for agent in self.agents.values():
@@ -734,47 +850,46 @@ class SimulationEngine:
         Returns:
             List of events that occurred this step
         """
-        step_events = []
+        step_events: list[Event] = []
 
         # 0. Update agent states
         self._update_agent_states()
 
         # 1. Update agent physics
-        for agent in self.agents.values():
-            agent.move_towards_goal(force_magnitude=2.0)
-            agent.update_physics(self.timestep)
-            agent.clamp_position(self.x_min, self.x_max, self.y_min, self.y_max)
+        agent_list = list(self.agents.values())
+        obstacles = boxes_from_obstacles(self.obstacles)
+        for radius in dict.fromkeys(agent.collision_radius for agent in agent_list):
+            group = [agent for agent in agent_list if agent.collision_radius == radius]
+            self._move(group, grow(obstacles, radius), step_events)
 
         # 2. Collision detection
-        agent_list = list(self.agents.values())
-        for i in range(len(agent_list)):
-            for j in range(i + 1, len(agent_list)):
-                agent_a = agent_list[i]
-                agent_b = agent_list[j]
+        positions = np.array([[a.position.x, a.position.y] for a in agent_list]).reshape(-1, 2)
+        reach = 2 * max((a.collision_radius for a in agent_list), default=0.0)
+        for i, j in close_pairs(positions, reach):
+            agent_a, agent_b = agent_list[i], agent_list[j]
+            if agent_a.check_collision(agent_b):
+                # Record collision
+                self.total_collisions += 1
+                event = Event(
+                    timestamp=self.current_time,
+                    event_type="collision",
+                    agent_ids=[agent_a.id, agent_b.id],
+                    data={
+                        "position": {
+                            "x": agent_a.position.x,
+                            "y": agent_a.position.y,
+                        }
+                    },
+                )
+                event.id = self._next_event_id
+                self._next_event_id += 1
+                step_events.append(event)
 
-                if agent_a.check_collision(agent_b):
-                    # Record collision
-                    self.total_collisions += 1
-                    event = Event(
-                        timestamp=self.current_time,
-                        event_type="collision",
-                        agent_ids=[agent_a.id, agent_b.id],
-                        data={
-                            "position": {
-                                "x": agent_a.position.x,
-                                "y": agent_a.position.y,
-                            }
-                        },
-                    )
-                    event.id = self._next_event_id
-                    self._next_event_id += 1
-                    step_events.append(event)
-
-                    # Bounce agents apart
-                    diff = agent_a.position - agent_b.position
-                    diff = diff.normalize() * 0.5
-                    agent_a.velocity = agent_a.velocity + diff
-                    agent_b.velocity = agent_b.velocity - diff
+                # Bounce agents apart
+                diff = agent_a.position - agent_b.position
+                diff = diff.normalize() * 0.5
+                agent_a.velocity = agent_a.velocity + diff
+                agent_b.velocity = agent_b.velocity - diff
 
         # 3. Goal reached detection
         for agent in self.agents.values():
@@ -818,7 +933,7 @@ class SimulationEngine:
                 break
             self.step()
 
-    def get_agent_state(self, agent_id: int) -> dict:
+    def get_agent_state(self, agent_id: int) -> dict[str, Any]:
         """Get current state of an agent."""
         if agent_id not in self.agents:
             return {}
@@ -838,7 +953,7 @@ class SimulationEngine:
             },
         }
 
-    def get_summary(self) -> dict:
+    def get_summary(self) -> dict[str, Any]:
         """Get simulation summary statistics."""
         return {
             "total_steps": self.step_count,
@@ -899,7 +1014,7 @@ class SimulationEngine:
             maps[agent_id] = agent.generate_depth_map()
         return maps
 
-    def get_agent_lidar_cloud(self, agent_id: int) -> Optional[list]:
+    def get_agent_lidar_cloud(self, agent_id: int) -> Optional[list[Any]]:
         """Get lidar point cloud from agent.
 
         Args:
@@ -913,7 +1028,7 @@ class SimulationEngine:
         agent = self.agents[agent_id]
         return agent.generate_lidar_cloud()
 
-    def get_all_agents_lidar_clouds(self) -> dict[int, list]:
+    def get_all_agents_lidar_clouds(self) -> dict[int, list[Any]]:
         """Get lidar point clouds for all agents.
 
         Returns:
@@ -949,7 +1064,7 @@ class SimulationEngine:
             images[agent_id] = agent.generate_thermal_image()
         return images
 
-    def get_obstacles(self) -> list:
+    def get_obstacles(self) -> list[Any]:
         """Get all obstacles in world.
 
         Returns:
@@ -957,7 +1072,7 @@ class SimulationEngine:
         """
         return self.obstacles
 
-    def get_agent_trajectory(self, agent_id: int, max_points: int = 500) -> list:
+    def get_agent_trajectory(self, agent_id: int, max_points: int = 500) -> list[Any]:
         """Get trajectory for an agent (limited to max_points most recent).
 
         Args:
@@ -972,7 +1087,7 @@ class SimulationEngine:
         agent = self.agents[agent_id]
         return agent.trajectory[-max_points:] if agent.trajectory else []
 
-    def get_all_agent_trajectories(self, max_points: int = 500) -> dict[int, list]:
+    def get_all_agent_trajectories(self, max_points: int = 500) -> dict[int, list[Any]]:
         """Get trajectories for all agents.
 
         Args:

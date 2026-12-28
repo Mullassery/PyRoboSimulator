@@ -2,9 +2,77 @@
 
 import json
 
-from src.ari.ari_discovery import ARIDiscoveryEngine, DiscoverySource
+import pytest
+
+from src.ari.ari_discovery import (
+    ARIDiscoveryEngine,
+    DiscoveredAsset,
+    DiscoverySource,
+    SourceUnavailableError,
+)
 from src.ari.ari_orchestrator import ARIConfig, ARIOrchestrator
 from src.ari.regional_knowledge import EnvironmentType, KnowledgeStore, RegionalKnowledge
+
+COORDS = (34.16, 77.58)
+
+
+def make_engine() -> ARIDiscoveryEngine:
+    """An engine whose sources answer from fixtures."""
+
+    def videos(region, country, coordinates):
+        return [
+            DiscoveredAsset(
+                source=DiscoverySource.YOUTUBE,
+                url=f"https://example.com/{region}/{i}",
+                title=f"{region} {i}",
+                description="",
+                location_specificity=0.8,
+                recency_days=45 * i,
+                confidence=0.7,
+            )
+            for i in range(3)
+        ]
+
+    def frames(url, max_frames):
+        return [
+            {
+                "detected_objects": ["road"],
+                "road_type": "two_lane",
+                "vehicle_count": 3,
+                "pedestrian_count": 2,
+                "infrastructure": ["traffic_light"],
+            }
+        ] * min(max_frames, 50)
+
+    return ARIDiscoveryEngine(
+        sources={
+            DiscoverySource.YOUTUBE: videos,
+            DiscoverySource.OPENSTREETMAP: lambda region, country, coordinates: {
+                "extent_km": 20.0,
+                "roads": {"primary": 45.0},
+                "infrastructure": {"street_lights": 450, "traffic_signals": 25},
+                "buildings": {"total": 2500, "avg_height_stories": 2.5},
+            },
+            DiscoverySource.ELEVATION_DATA: lambda region, country, coordinates: {
+                "center_elevation_m": coordinates[0] * 100,
+                "min_elevation_m": 3400,
+                "max_elevation_m": 5600,
+                "avg_slope_degrees": 8.5,
+                "terrain_type": "mountainous",
+            },
+            DiscoverySource.WEATHER_HISTORY: lambda region, country, coordinates: {
+                "climate_type": "cold_arid",
+                "temperature_avg_min": -10.0,
+                "temperature_avg_max": 25.0,
+                "seasons": {"winter": {"temp_range": [-15.0, 5.0], "rainfall_mm": 50.0}},
+            },
+            DiscoverySource.TRAFFIC_DATA: lambda region, country, coordinates: {
+                "peak_hour_factor": 1.8,
+                "lane_discipline_score": 0.4,
+            },
+        },
+        frame_analyzer=frames,
+    )
 
 
 class TestRegionalKnowledge:
@@ -181,7 +249,7 @@ class TestARIDiscoveryEngine:
 
     def test_youtube_discovery(self):
         """Test YouTube video discovery."""
-        engine = ARIDiscoveryEngine()
+        engine = make_engine()
 
         videos = engine.discover_youtube_videos("Leh", "India", (34.16, 77.58))
 
@@ -190,7 +258,7 @@ class TestARIDiscoveryEngine:
 
     def test_openstreetmap_discovery(self):
         """Test OSM data discovery."""
-        engine = ARIDiscoveryEngine()
+        engine = make_engine()
 
         osm_data = engine.discover_openstreetmap_data("Leh", "India", (34.16, 77.58))
 
@@ -200,7 +268,7 @@ class TestARIDiscoveryEngine:
 
     def test_elevation_discovery(self):
         """Test elevation data discovery."""
-        engine = ARIDiscoveryEngine()
+        engine = make_engine()
 
         elevation = engine.discover_elevation_data("Leh", "India", (34.16, 77.58))
 
@@ -209,7 +277,7 @@ class TestARIDiscoveryEngine:
 
     def test_weather_discovery(self):
         """Test weather pattern discovery."""
-        engine = ARIDiscoveryEngine()
+        engine = make_engine()
 
         weather = engine.discover_weather_patterns("Leh", "India", (34.16, 77.58))
 
@@ -218,7 +286,7 @@ class TestARIDiscoveryEngine:
 
     def test_traffic_discovery(self):
         """Test traffic pattern discovery."""
-        engine = ARIDiscoveryEngine()
+        engine = make_engine()
 
         traffic = engine.discover_traffic_patterns("Leh", "India")
 
@@ -227,7 +295,7 @@ class TestARIDiscoveryEngine:
 
     def test_frame_processing(self):
         """Test YouTube frame processing."""
-        engine = ARIDiscoveryEngine()
+        engine = make_engine()
 
         # Mock video URL
         frames = engine.process_youtube_frames("http://example.com/video", max_frames=20)
@@ -290,7 +358,7 @@ class TestARIOrchestrator:
 
     def test_learn_region(self):
         """Test learning a region."""
-        orchestrator = ARIOrchestrator()
+        orchestrator = ARIOrchestrator(discovery_engine=make_engine())
 
         knowledge = orchestrator.learn_region(
             "Leh",
@@ -305,7 +373,7 @@ class TestARIOrchestrator:
 
     def test_learn_and_store(self):
         """Test learning and storage integration."""
-        orchestrator = ARIOrchestrator()
+        orchestrator = ARIOrchestrator(discovery_engine=make_engine())
 
         orchestrator.learn_region(
             "Tokyo",
@@ -326,7 +394,7 @@ class TestARIOrchestrator:
         import os
         import tempfile
 
-        orchestrator = ARIOrchestrator()
+        orchestrator = ARIOrchestrator(discovery_engine=make_engine())
 
         orchestrator.learn_region(
             "Delhi",
@@ -342,7 +410,7 @@ class TestARIOrchestrator:
         orchestrator.save_knowledge(filepath)
 
         # Load in new orchestrator
-        orchestrator2 = ARIOrchestrator()
+        orchestrator2 = ARIOrchestrator(discovery_engine=make_engine())
         orchestrator2.load_knowledge(filepath)
 
         retrieved = orchestrator2._knowledge_store.get("Delhi", "India")
@@ -355,7 +423,7 @@ class TestARIOrchestrator:
 
     def test_refine_knowledge(self):
         """Test knowledge refinement."""
-        orchestrator = ARIOrchestrator()
+        orchestrator = ARIOrchestrator(discovery_engine=make_engine())
 
         # Initial learning
         knowledge1 = orchestrator.learn_region(
@@ -376,7 +444,7 @@ class TestARIOrchestrator:
 
     def test_learning_status(self):
         """Test getting learning status."""
-        orchestrator = ARIOrchestrator()
+        orchestrator = ARIOrchestrator(discovery_engine=make_engine())
 
         # Unknown region
         status1 = orchestrator.get_learning_status("Unknown", "Country")
@@ -409,7 +477,7 @@ class TestARIIntegration:
 
     def test_complete_learning_workflow(self):
         """Test complete learning workflow."""
-        orchestrator = ARIOrchestrator()
+        orchestrator = ARIOrchestrator(discovery_engine=make_engine())
 
         # Step 1: Check if learning needed
         needs = orchestrator.needs_learning("NewCity", "NewCountry")
@@ -437,7 +505,7 @@ class TestARIIntegration:
 
     def test_multi_region_learning(self):
         """Test learning multiple regions."""
-        orchestrator = ARIOrchestrator()
+        orchestrator = ARIOrchestrator(discovery_engine=make_engine())
 
         regions = [
             ("Leh", "India", (34.16, 77.58)),
@@ -455,7 +523,7 @@ class TestARIIntegration:
 
     def test_incremental_refinement(self):
         """Test iterative knowledge refinement."""
-        orchestrator = ARIOrchestrator()
+        orchestrator = ARIOrchestrator(discovery_engine=make_engine())
 
         # Initial learning
         knowledge = orchestrator.learn_region(
@@ -477,3 +545,50 @@ class TestARIIntegration:
         # Confidence should improve or stay same (not decrease)
         for i in range(len(confidences) - 1):
             assert confidences[i + 1] >= confidences[i]
+
+
+class TestNoInventedKnowledge:
+    """Nothing is learned from sources that are not there."""
+
+    @pytest.mark.parametrize(
+        "ask",
+        [
+            lambda e: e.discover_youtube_videos("Leh", "India", COORDS),
+            lambda e: e.discover_openstreetmap_data("Leh", "India", COORDS),
+            lambda e: e.discover_elevation_data("Leh", "India", COORDS),
+            lambda e: e.discover_weather_patterns("Leh", "India", COORDS),
+            lambda e: e.discover_traffic_patterns("Leh", "India"),
+            lambda e: e.process_youtube_frames("https://example.com/video"),
+        ],
+    )
+    def test_missing_source_raises(self, ask):
+        with pytest.raises(SourceUnavailableError):
+            ask(ARIDiscoveryEngine())
+
+    def test_failed_learning_stores_nothing(self):
+        orchestrator = ARIOrchestrator()
+        with pytest.raises(SourceUnavailableError, match="youtube"):
+            orchestrator.learn_region("Leh", "India", COORDS)
+        assert orchestrator._knowledge_store.list_regions() == []
+
+    def test_disabled_sources_are_not_needed(self):
+        config = ARIConfig(
+            enable_youtube_learning=False,
+            enable_osm_learning=False,
+            enable_weather_learning=False,
+            enable_traffic_learning=False,
+        )
+        engine = ARIDiscoveryEngine(
+            {
+                DiscoverySource.ELEVATION_DATA: lambda *_: {
+                    "min_elevation_m": 1,
+                    "max_elevation_m": 9,
+                }
+            }
+        )
+        knowledge = ARIOrchestrator(config, discovery_engine=engine).learn_region(
+            "Leh", "India", COORDS
+        )
+        assert knowledge.terrain.elevation_range == (1, 9)
+        # One source, no frames, no known time span or extent
+        assert knowledge.overall_confidence == pytest.approx(0.06)

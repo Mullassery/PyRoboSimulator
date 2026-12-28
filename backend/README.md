@@ -128,7 +128,8 @@ Coverage target: **85%+**
 python -m uvicorn src.main:app --reload
 
 # Production server
-python -m uvicorn src.main:app --host 0.0.0.0 --port 8000 --workers 4
+# One worker: simulations and sessions live in the memory of the process
+python -m uvicorn src.main:app --host 0.0.0.0 --port 8000 --workers 1
 ```
 
 ## API Endpoints

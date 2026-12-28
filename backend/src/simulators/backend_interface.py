@@ -106,7 +106,8 @@ class SensorConfig:
 
     name: str
     sensor_type: SensorType
-    parent_link: str  # Link this sensor is attached to
+    #: Link this sensor is mounted on; `position` and `rotation` are relative to it.
+    parent_link: str
     position: Tuple[float, float, float] = (0.0, 0.0, 0.0)
     rotation: Tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
     properties: Dict[str, Any] = field(default_factory=dict)  # sensor-specific

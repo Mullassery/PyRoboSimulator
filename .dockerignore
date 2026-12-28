@@ -20,3 +20,13 @@ htmlcov/
 *.md
 !README.md
 tests/
+
+# Not needed to build the package
+target/
+backend/
+frontend/
+docs/
+**/*.so
+**/tests/
+.audit/
+.author-fix/

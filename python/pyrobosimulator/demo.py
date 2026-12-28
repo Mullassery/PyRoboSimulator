@@ -1,8 +1,14 @@
 """Demo script for PyRoboSimulator Phase 0 PoC."""
 
 import json
-import requests
 from pathlib import Path
+
+try:
+    import requests
+except ImportError as exc:
+    raise ImportError(
+        "The demo needs extra packages: pip install 'pyrobosimulator[api]'"
+    ) from exc
 
 from .schemas import (
     WorldSpec,

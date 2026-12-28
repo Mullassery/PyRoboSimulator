@@ -110,11 +110,16 @@ class RosBagMetadata:
 class RosBagParser:
     """Parses ROS bag files and extracts structured data.
 
-    Supports both ROS 1 (rosbag) and ROS 2 (mcap format) bag files.
+    Reads ROS 1 `.bag` files, ROS 2 bag directories (SQLite or MCAP storage)
+    and single `.mcap`/`.db3` files, without a ROS installation. Needs the
+    `rosbags` package (`pip install -e ".[rosbag]"` in backend/).
     """
 
     def __init__(self):
         """Initialize parser."""
+        self._clear()
+
+    def _clear(self) -> None:
         self._metadata: Optional[RosBagMetadata] = None
         self._messages: List[RosMessage] = []
         self._poses: List[RosPose] = []
@@ -127,71 +132,80 @@ class RosBagParser:
         """Parse ROS bag file.
 
         Args:
-            bag_path: Path to .bag file
+            bag_path: Path to a bag file or ROS 2 bag directory
 
         Returns:
             Metadata about the bag
+
+        Raises:
+            FileNotFoundError: If there is no such bag
+            ImportError: If the `rosbags` package is not installed
+            ValueError: If the bag cannot be read
         """
         logger.info(f"Parsing ROS bag: {bag_path}")
-
+        path = Path(bag_path)
+        if not path.exists():
+            raise FileNotFoundError(f"ROS bag not found: {bag_path}")
         try:
-            import rosbag
+            from rosbags.highlevel import AnyReader, AnyReaderError
+            from rosbags.typesys import Stores, get_typestore
+        except ImportError as exc:
+            raise ImportError(
+                "Reading ROS bags needs the 'rosbags' package: "
+                "pip install rosbags (or pip install -e '.[rosbag]' in backend/)"
+            ) from exc
 
-            bag = rosbag.Bag(bag_path)
-        except ImportError:
-            logger.warning("rosbag not available, using mock parser")
-            return self._mock_parse(bag_path)
-
+        handlers = {
+            "Odometry": self._parse_pose_message,
+            "PoseStamped": self._parse_pose_message,
+            "PoseWithCovarianceStamped": self._parse_pose_message,
+            "TransformStamped": self._parse_pose_message,
+            "Image": self._parse_image_message,
+            "PointCloud2": self._parse_pointcloud_message,
+            "Imu": self._parse_imu_message,
+            "NavSatFix": self._parse_gps_message,
+        }
+        self._clear()
+        topic_counts: Dict[str, int] = {}
         try:
-            duration = bag.get_end_time() - bag.get_start_time()
-            topic_counts = {}
+            # Types embedded in the bag win; the typestore is for older ROS 2
+            # bags, which do not carry theirs.
+            typestore = get_typestore(Stores.LATEST)
+            with AnyReader([path], default_typestore=typestore) as bag:
+                for connection, stamp_ns, raw in bag.messages():
+                    topic = connection.topic
+                    topic_counts[topic] = topic_counts.get(topic, 0) + 1
+                    if connection.msgtype not in bag.typestore.fielddefs:
+                        logger.warning(f"Unknown type {connection.msgtype} on {topic}, skipped")
+                        continue
+                    msg = bag.deserialize(raw, connection.msgtype)
+                    kind = connection.msgtype.rsplit("/", 1)[-1]
+                    handlers.get(kind, self._parse_generic_message)(topic, msg, stamp_ns / 1e9)
+                empty = bag.message_count == 0
+                start = 0.0 if empty else bag.start_time / 1e9
+                end = 0.0 if empty else bag.end_time / 1e9
+                count = bag.message_count
+        except AnyReaderError as exc:
+            self._clear()
+            raise ValueError(f"Cannot read ROS bag {bag_path}: {exc}") from exc
 
-            for topic, msg, t in bag.read_messages():
-                timestamp = t.to_sec()
-
-                if topic not in topic_counts:
-                    topic_counts[topic] = 0
-                topic_counts[topic] += 1
-
-                # Parse specific message types
-                if "odom" in topic or "pose" in topic:
-                    self._parse_pose_message(topic, msg, timestamp)
-                elif "image" in topic or "camera" in topic:
-                    self._parse_image_message(topic, msg, timestamp)
-                elif "cloud" in topic or "lidar" in topic:
-                    self._parse_pointcloud_message(topic, msg, timestamp)
-                elif "imu" in topic:
-                    self._parse_imu_message(topic, msg, timestamp)
-                elif "gps" in topic or "gnss" in topic or "fix" in topic:
-                    self._parse_gps_message(topic, msg, timestamp)
-                else:
-                    self._parse_generic_message(topic, msg, timestamp)
-
-            self._metadata = RosBagMetadata(
-                filename=Path(bag_path).name,
-                duration_sec=duration,
-                message_count=bag.get_message_count(),
-                start_time_sec=bag.get_start_time(),
-                end_time_sec=bag.get_end_time(),
-                topics=topic_counts,
-            )
-
-            bag.close()
-
-            logger.info(f"Parsed {len(self._messages)} messages from {len(topic_counts)} topics")
-
-            return self._metadata
-
-        except Exception as e:
-            logger.error(f"Failed to parse bag file: {e}")
-            raise
+        self._metadata = RosBagMetadata(
+            filename=path.name,
+            duration_sec=end - start,
+            message_count=count,
+            start_time_sec=start,
+            end_time_sec=end,
+            topics=topic_counts,
+        )
+        logger.info(f"Parsed {count} messages from {len(topic_counts)} topics")
+        return self._metadata
 
     def _parse_pose_message(self, topic: str, msg: Any, timestamp: float) -> None:
         """Parse pose/odometry message."""
         try:
             if hasattr(msg, "pose"):
-                # Odometry message
-                pose = msg.pose.pose
+                # Odometry and PoseWithCovarianceStamped nest the pose once more
+                pose = msg.pose.pose if hasattr(msg.pose, "pose") else msg.pose
                 position = (pose.position.x, pose.position.y, pose.position.z)
                 orientation = (
                     pose.orientation.x,
@@ -246,7 +260,7 @@ class RosBagParser:
                 width=msg.width,
                 height=msg.height,
                 encoding=msg.encoding if hasattr(msg, "encoding") else "bgr8",
-                data=msg.data if hasattr(msg, "data") else None,
+                data=bytes(msg.data) if hasattr(msg, "data") else None,
             )
 
             self._images.append(image)
@@ -269,7 +283,7 @@ class RosBagParser:
                 lidar_name=lidar_name,
                 point_count=msg.width * msg.height if hasattr(msg, "width") else len(msg.data) // 4,
                 fields=fields,
-                data=msg.data if hasattr(msg, "data") else None,
+                data=bytes(msg.data) if hasattr(msg, "data") else None,
                 is_dense=msg.is_dense if hasattr(msg, "is_dense") else True,
             )
 
@@ -361,46 +375,6 @@ class RosBagParser:
             self._messages.append(ros_msg)
         except Exception as e:
             logger.warning(f"Failed to parse generic message from {topic}: {e}")
-
-    def _mock_parse(self, bag_path: str) -> RosBagMetadata:
-        """Mock parser for when rosbag is not available."""
-        logger.warning(f"Using mock parser for {bag_path}")
-
-        # Create synthetic data
-        metadata = RosBagMetadata(
-            filename=Path(bag_path).name,
-            duration_sec=60.0,
-            message_count=6000,
-            start_time_sec=0.0,
-            end_time_sec=60.0,
-            topics={
-                "/odom": 100,
-                "/tf": 100,
-                "/camera/image": 30,
-                "/lidar/points": 10,
-                "/imu/data": 100,
-            },
-        )
-
-        # Generate synthetic trajectories
-        for i in range(100):
-            t = i * 0.6
-            x = t * 0.5
-            y = 0.2 * (t**0.5)
-            z = 0.0
-
-            pose = RosPose(
-                timestamp_sec=t,
-                frame_id="odom",
-                position=(x, y, z),
-                orientation=(0.0, 0.0, 0.0, 1.0),
-                velocity=(0.5, 0.1, 0.0),
-            )
-
-            self._poses.append(pose)
-
-        self._metadata = metadata
-        return metadata
 
     def get_metadata(self) -> Optional[RosBagMetadata]:
         """Get bag metadata.

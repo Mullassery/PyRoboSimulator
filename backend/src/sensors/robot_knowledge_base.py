@@ -363,10 +363,8 @@ class DocumentationParser:
         Returns:
             Extracted specifications
         """
-        # Mock parsing
         return {
             "sensors_detected": self.parse_text(specs_text),
-            "confidence": 0.75,
             "raw_text_length": len(specs_text),
         }
 

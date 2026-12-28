@@ -11,7 +11,8 @@ import logging
 import math
 import uuid
 from enum import Enum
-from typing import Any
+from pathlib import Path
+from typing import Any, Optional
 
 from src.models.manifest import EntitySpec, ScenarioManifest
 
@@ -42,12 +43,41 @@ def _collision_model_path(entity: EntitySpec) -> str:
     if c.kind == "box":
         if c.box is None:
             raise ValueError(f"entity {entity.name}: box collision requires box size")
-        return f"primitive:box:{c.box[0]:.6f},{c.box[1]:.6f},{c.box[2]:.6f}"
+        # the manifest gives full edge lengths; primitives take half lengths
+        return "primitive:box:" + ",".join(repr(edge / 2.0) for edge in c.box)
     if c.kind == "mesh":
         if not c.mesh_ref:
             raise ValueError(f"entity {entity.name}: mesh collision requires mesh_ref")
         return c.mesh_ref
     raise ValueError(f"entity {entity.name}: unsupported collision kind {c.kind!r}")
+
+
+def confine_assets(manifest: ScenarioManifest, asset_dir: Optional[str]) -> ScenarioManifest:
+    """A copy of a manifest whose mesh files all come from one folder.
+
+    For manifests from someone who must not choose which files the server
+    opens. ``mesh_ref`` is taken as relative to ``asset_dir``.
+
+    Raises:
+        ValueError: If a mesh is not a file in the folder, or there is none
+    """
+    manifest = manifest.model_copy(deep=True)
+    root = Path(asset_dir).resolve() if asset_dir else None
+    for entity in manifest.entities:
+        ref = entity.collision.mesh_ref
+        if entity.collision.kind != "mesh" or ref is None:
+            continue
+        if root is None:
+            raise ValueError(f"entity {entity.name}: this server has no asset folder (ASSET_DIR)")
+        try:
+            path = (root / ref).resolve()  # follows links, so none lead outside
+            found = path.is_relative_to(root) and path.is_file()
+        except (OSError, ValueError):
+            found = False
+        if not found:
+            raise ValueError(f"entity {entity.name}: no asset {ref!r}")
+        entity.collision.mesh_ref = str(path)
+    return manifest
 
 
 def _collision_block(entity: EntitySpec) -> dict[str, Any]:
@@ -59,7 +89,7 @@ def _collision_block(entity: EntitySpec) -> dict[str, Any]:
     return {"kind": c.kind, "radius": None, "mesh_ref": c.mesh_ref}
 
 
-def _quat_to_mat(qv) -> list[list[float]]:
+def _quat_to_mat(qv: Any) -> list[list[float]]:
     x, y, z, w = qv
     return [
         [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
@@ -71,7 +101,7 @@ def _quat_to_mat(qv) -> list[list[float]]:
 class ScenarioRunner:
     """Deterministic manifest→MuJoCo scenario builder and stepping loop."""
 
-    def __init__(self, manifest: ScenarioManifest, backend) -> None:
+    def __init__(self, manifest: ScenarioManifest, backend: Any) -> None:
         self._manifest = manifest
         self._backend = backend
         self._entity_roles: dict[str, EntityRole] = {}
@@ -89,7 +119,9 @@ class ScenarioRunner:
     # ---------------- construction ----------------
 
     @classmethod
-    def from_manifest(cls, manifest: ScenarioManifest, mujoco_backend_cls=None) -> "ScenarioRunner":
+    def from_manifest(
+        cls, manifest: ScenarioManifest, mujoco_backend_cls: Any = None
+    ) -> "ScenarioRunner":
         if mujoco_backend_cls is None:
             from src.simulators.mujoco_backend import MuJoCoBackend as mujoco_backend_cls
 
@@ -243,7 +275,7 @@ class ScenarioRunner:
         """Fleet-unique sensor key: two robots may both carry ``rgb_front``."""
         return f"{robot_name}/{sensor_id}"
 
-    def _build_calibration_block(self, robot_name: str, spec) -> None:
+    def _build_calibration_block(self, robot_name: str, spec: Any) -> None:
         cal_over = spec.calibration or {}
         block = {
             "calibration_id": f"cal:{self.sensor_key(robot_name, spec.sensor_id)}",
@@ -292,7 +324,7 @@ class ScenarioRunner:
 
     # ---------------- state access ----------------
 
-    def state_of(self, name: str):
+    def state_of(self, name: str) -> Any:
         role = self._entity_roles.get(name)
         if role is None:
             raise KeyError(name)
@@ -429,7 +461,7 @@ class ScenarioRunner:
                 )
         return out
 
-    def _name_entity(self, name: str):
+    def _name_entity(self, name: str) -> Any:
         for e in self._manifest.entities:
             if e.name == name:
                 return e
@@ -466,7 +498,7 @@ class ScenarioRunner:
 
     # ---------------- simulation stepping ----------------
 
-    def step(self, num_steps: int = 1):
+    def step(self, num_steps: int = 1) -> Any:
         return self._backend.step(num_steps)
 
     # ---------------- runtime mutation (env-change events) ----------------
@@ -547,7 +579,7 @@ class ScenarioRunner:
 
     def record_step(
         self,
-        recorder,
+        recorder: Any,
         ts_ns: int | None = None,
         world_state: dict[str, Any] | None = None,
         sensors: bool = True,
@@ -576,7 +608,7 @@ class ScenarioRunner:
             self._record_due_sensors(recorder, ts_ns, float(ws["sim_time_s"]))
         return ws
 
-    def _record_due_sensors(self, recorder, ts_ns: int, sim_time_s: float) -> None:
+    def _record_due_sensors(self, recorder: Any, ts_ns: int, sim_time_s: float) -> None:
         if not hasattr(self, "_sensor_next_due"):
             self._sensor_next_due: dict[str, float] = {}
             if self._camera_sensors() and hasattr(self._backend, "enable_rendering"):
@@ -598,7 +630,7 @@ class ScenarioRunner:
 
     # ---------------- ground truth ----------------
 
-    def _camera_world_pose(self, robot_name: str, spec):
+    def _camera_world_pose(self, robot_name: str, spec: Any) -> Any:
         import mujoco as _mj
 
         sensor_id = f"{robot_name}_{spec.sensor_id}"
@@ -611,14 +643,14 @@ class ScenarioRunner:
         mat = data.cam_xmat[cam_id].reshape(3, 3)
         return pos, [[float(mat[i][j]) for j in range(3)] for i in range(3)]
 
-    def _camera_sensors(self):
+    def _camera_sensors(self) -> Any:
         return [
             (rn, spec)
             for (rn, spec) in self._robot_sensors
             if spec.sensor_type in ("rgb", "depth", "thermal")
         ]
 
-    def _half_extents(self, entity: EntitySpec):
+    def _half_extents(self, entity: EntitySpec) -> Any:
         c = entity.collision
         if c.kind == "sphere" and c.radius:
             r = float(c.radius)
@@ -627,7 +659,9 @@ class ScenarioRunner:
             return [b / 2.0 for b in c.box]
         return None
 
-    def _project_bbox(self, world_Rcam, cam_pos, pose, half_extents, intr):
+    def _project_bbox(
+        self, world_Rcam: Any, cam_pos: Any, pose: Any, half_extents: Any, intr: Any
+    ) -> Any:
         """Project oriented-box corners into image pixels (MuJoCo cam frame).
 
         MuJoCo camera: looks down local -z, x right, y up.
@@ -662,6 +696,26 @@ class ScenarioRunner:
             vs.append(cy - fy * pl[1] / lz)
         return us, vs
 
+    @staticmethod
+    def _project_sphere(
+        world_Rcam: Any, cam_pos: Any, center: Any, radius: float, intr: Any
+    ) -> Any:
+        """Exact image extent of a sphere (its corners would overstate it)."""
+        d = [center[k] - cam_pos[k] for k in range(3)]
+        x, y, z = (sum(world_Rcam[k][axis] * d[k] for k in range(3)) for axis in range(3))
+        depth = -z
+        if depth <= radius:
+            return None
+
+        def extent(offset: float) -> Any:
+            middle = math.atan2(offset, depth)
+            spread = math.asin(radius / math.hypot(offset, depth))
+            return math.tan(middle - spread), math.tan(middle + spread)
+
+        us = [intr["cx"] + intr["fx"] * v for v in extent(x)]
+        vs = [intr["cy"] - intr["fy"] * v for v in extent(y)]
+        return us, vs
+
     def ground_truth(self) -> dict[str, dict[str, Any]]:
         """Entity poses + per-camera 2D bbox ground truth, from MuJoCo state only."""
         for name in self.entity_ids:
@@ -693,13 +747,11 @@ class ScenarioRunner:
                 if half is None:
                     bbox[key] = None
                     continue
-                proj = self._project_bbox(
-                    R,
-                    cam_pos,
-                    pose,
-                    half,
-                    self._calibrations[self.sensor_key(robot_name, spec.sensor_id)]["intrinsics"],
-                )
+                intr = self._calibrations[self.sensor_key(robot_name, spec.sensor_id)]["intrinsics"]
+                if entity_by_name[name].collision.kind == "sphere":
+                    proj = self._project_sphere(R, cam_pos, pose["position"], half[0], intr)
+                else:
+                    proj = self._project_bbox(R, cam_pos, pose, half, intr)
                 if proj is None:
                     bbox[key] = None
                     continue

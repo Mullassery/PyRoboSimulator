@@ -8,7 +8,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -94,9 +94,8 @@ class MissionPlan:
 
             # Check if dependencies are met
             deps_met = all(
-                self.get_task(dep_id).status == TaskStatus.COMPLETED
+                (dep := self.get_task(dep_id)) is not None and dep.status == TaskStatus.COMPLETED
                 for dep_id in task.dependencies
-                if self.get_task(dep_id)
             )
 
             if deps_met:
@@ -112,9 +111,14 @@ class MissionPlan:
 class MissionPlanner:
     """Plans missions from natural language descriptions or structured specs."""
 
-    def __init__(self):
-        """Initialize planner."""
-        self._llm = None  # Would be Anthropic Claude client
+    def __init__(self, parser: Optional[Callable[[str], List[Dict[str, Any]]]] = None):
+        """Initialize planner.
+
+        Args:
+            parser: Turns a mission sentence into task specifications, as
+                `plan_from_spec` takes them (e.g. a call to a language model).
+        """
+        self._parser = parser
         self._plan_counter = 0
 
     def plan_from_natural_language(
@@ -131,7 +135,8 @@ class MissionPlanner:
         "Navigate to the warehouse entrance, pick up a box, and deliver it to
          the storage area. Avoid humans. Return to start when battery low."
 
-        In real implementation: Use Claude API for mission parsing and planning.
+        The sentence is understood by the `parser` given to the planner; there
+        is none by default.
 
         Args:
             natural_language_mission: Mission description
@@ -142,67 +147,33 @@ class MissionPlanner:
 
         Returns:
             Executable mission plan
+
+        Raises:
+            NotImplementedError: If the planner has no parser
+            ValueError: If the parser finds no task in the description
         """
+        if self._parser is None:
+            raise NotImplementedError(
+                "No natural-language mission parser is configured. Pass one to "
+                "MissionPlanner(parser=...), or describe the tasks with plan_from_spec()."
+            )
         logger.info(f"Planning mission for {robot_name}: {natural_language_mission[:50]}...")
 
-        self._plan_counter += 1
-
-        # Mock: parse NL mission into tasks
-        # In real implementation: send to Claude for parsing
-        tasks = self._generate_tasks_from_nl(natural_language_mission)
-
-        plan = MissionPlan(
-            mission_id=f"mission_{self._plan_counter}",
-            name="Autonomous Mission",
-            description=natural_language_mission,
-            robot_name=robot_name,
-            tasks=tasks,
-            constraints=constraints or [],
-            environment=environment,
-            region=region,
-            expected_duration_sec=600.0,  # Mock duration
+        tasks = self._parser(natural_language_mission)
+        if not tasks:
+            raise ValueError(f"No tasks found in mission: {natural_language_mission!r}")
+        plan = self.plan_from_spec(
+            {
+                "name": "Autonomous Mission",
+                "description": natural_language_mission,
+                "tasks": tasks,
+                "environment": environment,
+                "region": region,
+            },
+            robot_name,
         )
-
-        logger.info(f"Generated plan with {len(tasks)} tasks")
+        plan.constraints = constraints or []
         return plan
-
-    def _generate_tasks_from_nl(self, nl: str) -> List[Task]:
-        """Generate tasks from natural language (mock)."""
-        tasks = [
-            Task(
-                task_id="task_1",
-                name="Navigate to warehouse",
-                description="Navigate to warehouse entrance",
-                action="navigate",
-                parameters={"goal": "warehouse_entrance"},
-            ),
-            Task(
-                task_id="task_2",
-                name="Pick up box",
-                description="Pick up box from entrance",
-                action="pick",
-                parameters={"object": "box"},
-                dependencies=["task_1"],
-            ),
-            Task(
-                task_id="task_3",
-                name="Navigate to storage",
-                description="Navigate to storage area",
-                action="navigate",
-                parameters={"goal": "storage_area"},
-                dependencies=["task_2"],
-            ),
-            Task(
-                task_id="task_4",
-                name="Place box",
-                description="Place box in storage",
-                action="place",
-                parameters={"location": "storage_area"},
-                dependencies=["task_3"],
-            ),
-        ]
-
-        return tasks
 
     def plan_from_spec(
         self,
@@ -256,16 +227,28 @@ class MissionPlanner:
         return plan
 
 
-class MissionExecutor:
-    """Executes mission plans on simulated robots."""
+#: Carries out one task: `handler(backend, robot_name, task)`. It drives the
+#: robot, checks the outcome in the simulator, and returns the result. It raises
+#: if the task was not accomplished.
+ActionHandler = Callable[[Any, str, Task], Optional[Dict[str, Any]]]
 
-    def __init__(self, backend):
+
+class MissionExecutor:
+    """Executes mission plans on simulated robots.
+
+    What an action means depends on the robot, so each one needs a handler. A
+    task whose action has none fails: nothing was done.
+    """
+
+    def __init__(self, backend, handlers: Optional[Dict[str, ActionHandler]] = None):
         """Initialize executor.
 
         Args:
             backend: SimulatorBackend instance
+            handlers: Action name -> function that carries it out
         """
         self._backend = backend
+        self._handlers = dict(handlers or {})
         self._current_mission: Optional[MissionPlan] = None
         self._current_task: Optional[Task] = None
         self._status = MissionStatus.PLANNING
@@ -278,21 +261,33 @@ class MissionExecutor:
             plan: Mission plan to execute
         """
         self._current_mission = plan
-        self._status = MissionStatus.READY
+        self._status = MissionStatus.EXECUTING
 
         logger.info(f"Starting mission execution: {plan.mission_id}")
 
-        # Execute tasks sequentially
-        for task in plan.tasks:
-            if self._status == MissionStatus.ABORTED:
+        self._run(plan)
+
+    def _run(self, plan: MissionPlan) -> None:
+        """Execute tasks as their dependencies are met, until paused or aborted."""
+        while self._status == MissionStatus.EXECUTING:
+            task = plan.get_next_ready_task()
+            if task is None:
                 break
-
+            self._current_task = task
             self._execute_task(task)
+        self._current_task = None
 
-        # Check if completed
         completed = plan.get_completed_count()
+        if self._status != MissionStatus.EXECUTING:
+            logger.info(f"Mission {self._status.value}: {plan.mission_id}")
+            return
+        for task in plan.tasks:
+            if task.status == TaskStatus.PENDING:
+                task.status = TaskStatus.SKIPPED
+                task.error = "a task it depends on did not complete"
 
-        if completed == len(plan.tasks):
+        # An empty plan accomplished nothing
+        if plan.tasks and completed == len(plan.tasks):
             self._status = MissionStatus.COMPLETED
             logger.info(f"Mission completed: {plan.mission_id}")
         else:
@@ -308,25 +303,17 @@ class MissionExecutor:
         task.status = TaskStatus.ACTIVE
         task.start_time = datetime.now().timestamp()
 
-        self._status = MissionStatus.EXECUTING
-
         logger.info(f"Executing task: {task.name}")
 
         try:
-            # Execute based on action type
-            if task.action == "navigate":
-                self._execute_navigate(task)
-            elif task.action == "pick":
-                self._execute_pick(task)
-            elif task.action == "place":
-                self._execute_place(task)
-            elif task.action == "inspect":
-                self._execute_inspect(task)
-            else:
-                self._execute_generic(task)
+            handler = self._handlers.get(task.action)
+            if handler is None:
+                raise NotImplementedError(f"no handler for action '{task.action}'")
+            assert self._current_mission is not None
+            result = handler(self._backend, self._current_mission.robot_name, task)
 
             task.status = TaskStatus.COMPLETED
-            task.result = {"success": True}
+            task.result = {"success": True, **(result or {})}
 
             logger.info(f"Task completed: {task.name}")
 
@@ -338,49 +325,6 @@ class MissionExecutor:
 
         finally:
             task.end_time = datetime.now().timestamp()
-
-    def _execute_navigate(self, task: Task) -> None:
-        """Execute navigation task."""
-        goal = task.parameters.get("goal", "unknown")
-        logger.info(f"Navigating to {goal}")
-
-        # In real implementation: call pathfinding, move robot, verify arrival
-        for _ in range(10):
-            self._backend.step(num_steps=10)
-
-    def _execute_pick(self, task: Task) -> None:
-        """Execute pick task."""
-        obj = task.parameters.get("object", "unknown")
-        logger.info(f"Picking up {obj}")
-
-        # In real implementation: manipulator control, grasp verification
-        for _ in range(5):
-            self._backend.step(num_steps=5)
-
-    def _execute_place(self, task: Task) -> None:
-        """Execute place task."""
-        location = task.parameters.get("location", "unknown")
-        logger.info(f"Placing at {location}")
-
-        # In real implementation: navigate to location, release grasp
-        for _ in range(5):
-            self._backend.step(num_steps=5)
-
-    def _execute_inspect(self, task: Task) -> None:
-        """Execute inspection task."""
-        area = task.parameters.get("area", "unknown")
-        logger.info(f"Inspecting {area}")
-
-        # In real implementation: navigate, sensor scanning, analysis
-        for _ in range(20):
-            self._backend.step(num_steps=5)
-
-    def _execute_generic(self, task: Task) -> None:
-        """Execute generic action."""
-        logger.info(f"Executing generic action: {task.action}")
-
-        for _ in range(5):
-            self._backend.step(num_steps=5)
 
     def get_status(self) -> Dict[str, Any]:
         """Get current mission status.
@@ -400,7 +344,7 @@ class MissionExecutor:
         }
 
     def pause(self) -> None:
-        """Pause mission execution."""
+        """Pause the mission once the current task has finished."""
         self._status = MissionStatus.PAUSED
         logger.info("Mission paused")
 
@@ -409,6 +353,8 @@ class MissionExecutor:
         if self._status == MissionStatus.PAUSED:
             self._status = MissionStatus.EXECUTING
             logger.info("Mission resumed")
+            if self._current_mission is not None and self._current_task is None:
+                self._run(self._current_mission)
 
     def abort(self) -> None:
         """Abort mission."""

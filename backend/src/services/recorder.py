@@ -29,6 +29,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+import numpy as np
 from mcap.writer import Writer
 
 from src.models.manifest import ScenarioManifest
@@ -43,6 +44,18 @@ _SAMPLE_JPEG = {
     "height": 0,
     "encoding": "jpeg",
 }
+
+
+def _float_image(image: Any, unit: str) -> Dict[str, Any]:
+    """Row-major little-endian float32 pixels, base64-encoded."""
+    pixels = np.asarray(image, dtype="<f4")
+    return {
+        "data": base64.b64encode(pixels.tobytes()).decode("ascii"),
+        "width": pixels.shape[1],
+        "height": pixels.shape[0],
+        "encoding": "32FC1",
+        "unit": unit,
+    }
 
 
 def _git_commit() -> Optional[str]:
@@ -91,7 +104,7 @@ class RoboRecoRecorder:
 
     def __init__(
         self,
-        path,
+        path: Any,
         manifest: ScenarioManifest,
         calibrations: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> None:
@@ -120,7 +133,7 @@ class RoboRecoRecorder:
     def __enter__(self) -> "RoboRecoRecorder":
         return self
 
-    def __exit__(self, *exc) -> None:
+    def __exit__(self, *exc: Any) -> None:
         self.close()
 
     def flush(self) -> None:
@@ -193,7 +206,7 @@ class RoboRecoRecorder:
             ts_ns,
         )
 
-    def record_events(self, events, ts_ns: Optional[int] = None) -> None:
+    def record_events(self, events: Any, ts_ns: Optional[int] = None) -> None:
         for event in events:
             self.record_event(event, ts_ns)
 
@@ -213,15 +226,16 @@ class RoboRecoRecorder:
         )
 
     def record_sensor(
-        self, name: str, sensor_data, ts_ns: Optional[int] = None, robot_id: Optional[str] = None
+        self,
+        name: str,
+        sensor_data: Any,
+        ts_ns: Optional[int] = None,
+        robot_id: Optional[str] = None,
     ) -> None:
         st = getattr(sensor_data.sensor_type, "value", sensor_data.sensor_type)
         sensor_type = str(getattr(st, "value", st)).lower().replace("_camera", "")
         raw = sensor_data.raw_data if isinstance(sensor_data.raw_data, dict) else {}
-        image_payload = self._jpeg_payload(name, raw.get("rgb"))
-        data: Dict[str, Any] = {}
-        if image_payload is not None:
-            data["rgb"] = image_payload
+        data = self._sensor_payload(name, sensor_type, raw)
         cal = self._calibration_for(name)
         payload = {
             "sim_time_s": float(sensor_data.timestamp),
@@ -232,7 +246,41 @@ class RoboRecoRecorder:
             "calibration": cal,
             "data": data,
         }
+        pose = (getattr(sensor_data, "metadata", None) or {}).get("pose_world")
+        if pose is not None:  # the mount alone does not say where a moving link is
+            payload["pose_world"] = pose
         self._record(f"/roboreco/sensors/{name}", "sensors", payload, ts_ns)
+
+    def _sensor_payload(self, name: str, sensor_type: str, raw: Dict[str, Any]) -> Dict[str, Any]:
+        """Each sensor's reading, JSON-ready (sensors-v1 ``data``)."""
+        if sensor_type == "depth":
+            return {"depth": _float_image(raw["depth"], "m")}
+        if sensor_type == "thermal":
+            return {
+                "thermal": _float_image(raw["image"], "degC"),
+                "ambient_temp_c": raw["ambient_temp_c"],
+            }
+        if sensor_type == "lidar":
+            hit = np.isfinite(raw["ranges"])
+            return {
+                "frame": "world",
+                "points": raw["points"][hit].tolist(),  # beams that hit something
+                "intensities": raw["intensities"][hit].tolist(),
+                # JSON has no infinity: null where a beam hit nothing
+                "ranges": [float(d) if ok else None for d, ok in zip(raw["ranges"], hit)],
+            }
+        if sensor_type == "imu":
+            return {
+                "accel": list(raw["accel"]),
+                "gyro": list(raw["gyro"]),
+                "quaternion_xyzw": list(raw["quat"]),
+            }
+        if sensor_type == "gps":
+            return {key: raw[key] for key in ("lat", "lon", "alt", "cep_m")}
+        image = self._jpeg_payload(name, raw.get("rgb"))
+        if image is None:
+            raise ValueError(f"sensor {name} ({sensor_type}): no recordable data")
+        return {"rgb": image}
 
     def _calibration_for(self, name: str) -> Optional[Dict[str, Any]]:
         """Exact ``<robot>/<sensor_id>`` match first; suffix match only if unique."""
@@ -245,7 +293,7 @@ class RoboRecoRecorder:
         }
         return next(iter(hits.values())) if len(hits) == 1 else None
 
-    def _jpeg_payload(self, name: str, rgb) -> Optional[Dict[str, Any]]:
+    def _jpeg_payload(self, name: str, rgb: Any) -> Optional[Dict[str, Any]]:
         if rgb is None:
             return None
         from PIL import Image
