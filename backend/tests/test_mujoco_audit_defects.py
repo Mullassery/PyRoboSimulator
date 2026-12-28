@@ -177,6 +177,25 @@ def test_camera_larger_than_default_buffer_renders():
 # ---------------- D3: sensor data that was dropped ----------------
 
 
+@pytest.mark.parametrize(
+    "message, error, says",
+    [
+        ("an OpenGL platform library has not been loaded", RuntimeError, "MUJOCO_GL"),
+        ("something else", mujoco.FatalError, "something else"),
+    ],
+)
+def test_no_display_says_what_to_set(monkeypatch, message, error, says):
+    def no_renderer(*args, **kwargs):
+        raise mujoco.FatalError(message)
+
+    backend = make()
+    spawn(backend)
+    backend.enable_rendering()
+    monkeypatch.setattr(mujoco, "Renderer", no_renderer)
+    with pytest.raises(error, match=says):
+        backend.render_frame()
+
+
 def test_contact_sensor_reports_the_supporting_contact():
     backend = make()
     spawn(backend, position=(0, 0, 0.5))

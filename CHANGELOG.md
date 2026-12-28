@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SimulationEngine` camera and thermal images show the obstacles, the other agents and the
   ground. They were a colour gradient and a pattern of stripes.
 - `services/sensors.py` reads the world too. It gave black images and random distances.
+- MuJoCo cameras on a machine without a display say which setting to change.
 - Finding routes around obstacles is about six times faster.
 - The browser viewer gets frames, and its pause and speed controls work. Only the owner of
   a simulation can watch it, after logging in.

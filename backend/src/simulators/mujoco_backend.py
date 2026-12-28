@@ -1059,6 +1059,18 @@ class MuJoCoBackend(SimulatorBackend):
             "timestamp": float(self._data.time),
         }
 
+    def _new_renderer(self, width: int, height: int) -> Any:
+        try:
+            return mujoco.Renderer(self._model, height=height, width=width)
+        except mujoco.FatalError as exc:
+            if "OpenGL" not in str(exc):
+                raise  # e.g. an image larger than the model's off-screen buffer
+            raise RuntimeError(
+                "MuJoCo cannot draw camera images here: there is no OpenGL display. "
+                "On a machine without a screen, set MUJOCO_GL=egl (GPU) or "
+                "MUJOCO_GL=osmesa (needs the libosmesa6 package) before starting Python."
+            ) from exc
+
     def get_camera_image(
         self,
         robot_name: str,
@@ -1075,7 +1087,7 @@ class MuJoCoBackend(SimulatorBackend):
 
         width = getattr(entry.config, "width", 640)
         height = getattr(entry.config, "height", 480)
-        renderer = mujoco.Renderer(self._model, height=height, width=width)
+        renderer = self._new_renderer(width, height)
         try:
             renderer.update_scene(self._data, camera=entry.camera_name)
             rgb = renderer.render().copy()
@@ -1511,7 +1523,7 @@ class MuJoCoBackend(SimulatorBackend):
         if not self._rendering_enabled or self._model is None or self._data is None:
             return None
         height, width = self._renderer_size
-        renderer = mujoco.Renderer(self._model, height=height, width=width)
+        renderer = self._new_renderer(width, height)
         try:
             if self._viewport_cam is not None:
                 renderer.update_scene(self._data, camera=self._viewport_cam)

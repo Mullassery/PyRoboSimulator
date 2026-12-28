@@ -239,6 +239,9 @@ jobs:
     env:
       # RocksDB 8 leaves out an include that GCC 13 and later need.
       CXXFLAGS: -include cstdint
+      # The sensor example draws a camera image, and there is no display.
+      MUJOCO_GL: osmesa
+      PYOPENGL_PLATFORM: osmesa
 
     steps:
       - uses: actions/checkout@v4
@@ -253,8 +256,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Install libclang (RocksDB bindings)
-        run: sudo apt-get update && sudo apt-get install -y libclang-dev
+      - name: Install libclang (RocksDB bindings) and OSMesa (headless MuJoCo rendering)
+        run: sudo apt-get update && sudo apt-get install -y libclang-dev libosmesa6
 
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings

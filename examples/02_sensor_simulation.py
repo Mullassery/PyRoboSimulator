@@ -1,6 +1,7 @@
 """Depth, LiDAR and IMU of a robot in MuJoCo, looking at a box 3 m ahead.
 
 Needs a checkout of the repository and: pip install -e ".[physics]" in backend/
+Without a screen, also set MUJOCO_GL=egl (GPU) or MUJOCO_GL=osmesa (libosmesa6).
 """
 
 import os
