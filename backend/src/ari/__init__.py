@@ -1,7 +1,8 @@
 """Autonomous Regional Intelligence (ARI) System.
 
-ARI automatically discovers and learns about unknown regions through
-public data sources (YouTube, OpenStreetMap, elevation, weather).
+ARI learns about unknown regions from the data sources the application gives
+it (videos, OpenStreetMap, elevation, weather, traffic). It ships with none:
+learning from an enabled source without one raises `SourceUnavailableError`.
 
 Converts observations into statistical environmental models, never memorizing
 individual frames or locations. Enables PyRoboSimulator to generate
@@ -9,7 +10,8 @@ realistic scenarios for any region, improving over time.
 
 Example:
     >>> from src.ari import ARIOrchestrator, ARIConfig
-    >>> ari = ARIOrchestrator(ARIConfig())
+    >>> engine = ARIDiscoveryEngine({DiscoverySource.ELEVATION_DATA: my_elevation_lookup})
+    >>> ari = ARIOrchestrator(my_config, discovery_engine=engine)
     >>> if ari.needs_learning("Leh", "India"):
     ...     knowledge = ari.learn_region("Leh", "India", (34.16, 77.58))
     >>> ari.save_knowledge("regions.json")
@@ -21,6 +23,7 @@ from src.ari.ari_discovery import (
     DiscoveryQuery,
     DiscoverySource,
     LearningPhase,
+    SourceUnavailableError,
 )
 from src.ari.ari_orchestrator import ARIConfig, ARIOrchestrator
 from src.ari.regional_knowledge import (
@@ -44,6 +47,7 @@ __all__ = [
     "DiscoveredAsset",
     "DiscoverySource",
     "LearningPhase",
+    "SourceUnavailableError",
     # Orchestrator
     "ARIOrchestrator",
     "ARIConfig",

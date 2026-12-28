@@ -14,6 +14,7 @@ from services.sensor_effects import (
     apply_radial_distortion,
 )
 from services.simulation_engine import Agent, SimulationEngine, Vector3
+from tests.timing import cpu_seconds
 
 
 class TestGaussianNoise:
@@ -303,8 +304,6 @@ class TestRGBSensorEffectsIntegration:
 
     def test_rgb_sensor_performance_under_100ms(self):
         """Test that RGB frame generation is fast (<100ms)."""
-        import time
-
         agent = Agent(
             id=1,
             position=Vector3(100, 100, 0),
@@ -312,10 +311,11 @@ class TestRGBSensorEffectsIntegration:
             acceleration=Vector3(0, 0, 0),
         )
 
-        start = time.time()
-        for _ in range(10):
-            agent.generate_rgb_frame(iso=1600, color_grading="daylight")
-        elapsed = time.time() - start
+        def work():
+            for _ in range(10):
+                agent.generate_rgb_frame(iso=1600, color_grading="daylight")
+
+        elapsed = cpu_seconds(work)
 
         # Loose wall-clock budget: shared/loaded CI runners are far slower
         # than a dev machine (this routinely measures ~1.3s on CI), so a

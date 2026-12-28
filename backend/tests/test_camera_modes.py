@@ -4,6 +4,7 @@ import pytest
 
 from services.frame_streaming import AgentFrame, Vector3, WorldFrame
 from services.simulation_engine import SimulationEngine
+from tests.timing import cpu_seconds
 
 
 class TestCameraModesDataSupport:
@@ -181,8 +182,6 @@ class TestCameraModesPerformance:
 
     def test_frame_creation_with_camera_data(self):
         """Test that frame creation is efficient regardless of camera mode support."""
-        import time
-
         engine = SimulationEngine(
             num_agents=100,
             duration=1.0,
@@ -194,19 +193,18 @@ class TestCameraModesPerformance:
 
         streamer = VisualizationStreamer(engine, simulation_id=1)
 
-        start = time.time()
-        for _ in range(10):
-            engine.step()
-            frame = streamer._capture_frame()
-            assert frame is not None
-        elapsed = time.time() - start
+        def work():
+            for _ in range(10):
+                engine.step()
+                frame = streamer._capture_frame()
+                assert frame is not None
+
+        elapsed = cpu_seconds(work, tries=1)  # the first step plans the routes
 
         assert elapsed < 2.0  # Should complete in under 2 seconds
 
     def test_serialization_with_all_camera_data(self):
         """Test MessagePack serialization with full camera support data."""
-        import time
-
         engine = SimulationEngine(
             num_agents=50,
             duration=1.0,
@@ -222,11 +220,12 @@ class TestCameraModesPerformance:
         streamer = VisualizationStreamer(engine, simulation_id=1)
         frame = streamer._capture_frame()
 
-        start = time.time()
-        for _ in range(30):
-            msgpack_bytes = frame.to_msgpack()
-            assert len(msgpack_bytes) > 0
-        elapsed = time.time() - start
+        def work():
+            for _ in range(30):
+                msgpack_bytes = frame.to_msgpack()
+                assert len(msgpack_bytes) > 0
+
+        elapsed = cpu_seconds(work)
 
         # Should serialize 30 times per second easily
         assert elapsed < 0.2

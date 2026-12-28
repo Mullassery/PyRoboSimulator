@@ -1,12 +1,31 @@
-"""Tests for thermal camera sensor fidelity (emissivity, view factor, radiative
-exchange, calibration)."""
+"""Tests for thermal camera sensor fidelity (emissivity, evenness, calibration, noise)."""
 
 import base64
 
 import numpy as np
 import pytest
 
-from services.simulation_engine import Agent, Vector3
+from services.simulation_engine import Agent, Surface, Vector3
+from tests.timing import cpu_seconds
+
+
+def _looking_at(*surfaces):
+    """An agent facing a row of walls, from left to right, with these surfaces."""
+    agent = Agent(
+        id=1,
+        position=Vector3(0, 0, 0),
+        velocity=Vector3(0, 0, 0),
+        acceleration=Vector3(0, 0, 0),
+    )
+    n = len(surfaces)
+    left = 10 - 20 / n * np.arange(n)  # +y is to the left
+    lo = np.column_stack([np.full(n, 10.0), left - 20 / n, np.zeros(n)])
+    hi = np.column_stack([np.full(n, 11.0), left, np.full(n, 20.0)])
+    agent.surroundings = lambda: (lo, hi)
+    agent.appearances = lambda: list(surfaces)
+    raw = base64.b64decode(agent.generate_thermal_image(calibration_error=0.0))
+    image = np.frombuffer(raw, dtype=np.float32).reshape(256, 256)[:120]
+    return [float(part.mean()) for part in np.array_split(image, n, axis=1)]
 
 
 class TestThermalMaterialEmissivity:
@@ -30,35 +49,13 @@ class TestThermalMaterialEmissivity:
         assert thermal_map.dtype == np.float32
 
     def test_emissivity_spatial_variation(self):
-        """Test that different materials have different apparent temperatures."""
-        agent = Agent(
-            id=1,
-            position=Vector3(100, 100, 0),
-            velocity=Vector3(0, 0, 0),
-            acceleration=Vector3(0, 0, 0),
+        """Two things equally hot look different if their materials do."""
+        asphalt, metal = _looking_at(
+            Surface((0, 0, 0), 50.0, "asphalt"), Surface((0, 0, 0), 50.0, "metal")
         )
-
-        thermal_b64 = agent.generate_thermal_image()
-        thermal_bytes = base64.b64decode(thermal_b64)
-        thermal_map = np.frombuffer(thermal_bytes, dtype=np.float32).reshape(256, 256)
-
-        # Extract material patches (left to right: asphalt, concrete, metal, glass, water, etc.)
-        material_regions = []
-        patch_width = 256 // 11
-
-        for mat_idx in range(11):
-            x_start = mat_idx * patch_width
-            x_end = (mat_idx + 1) * patch_width if mat_idx < 10 else 256
-            region = thermal_map[:, x_start:x_end]
-            material_regions.append(region)
-
-        # Metal (low emissivity) should be cooler than asphalt (high emissivity)
-        # Material index 2 is metal, index 0 is asphalt
-        metal_temp = np.mean(material_regions[2])
-        asphalt_temp = np.mean(material_regions[0])
-
-        # Metal should read lower due to low emissivity
-        assert metal_temp < asphalt_temp
+        # Little of what bare metal shows is its own heat; the rest is reflected.
+        assert asphalt == pytest.approx(48.7, abs=0.3)
+        assert metal == pytest.approx(23.4, abs=0.3)
 
     def test_thermal_range_clipping(self):
         """Test that thermal values are clipped to valid range."""
@@ -79,40 +76,12 @@ class TestThermalMaterialEmissivity:
 
 
 class TestThermalViewFactor:
-    """Test view factor (directional sensitivity)."""
+    """The picture has no pattern of its own."""
 
-    def test_view_factor_center_brightest(self):
-        """Test that center of image (on-axis) is warmer than edges (off-axis)."""
-        agent = Agent(
-            id=1,
-            position=Vector3(100, 100, 0),
-            velocity=Vector3(0, 0, 0),
-            acceleration=Vector3(0, 0, 0),
-        )
-
-        thermal_b64 = agent.generate_thermal_image()
-        thermal_bytes = base64.b64decode(thermal_b64)
-        thermal_map = np.frombuffer(thermal_bytes, dtype=np.float32).reshape(256, 256)
-
-        # Center region (on-axis, better view factor)
-        center = thermal_map[100:150, 100:150]
-
-        # Edge regions (off-axis, reduced view factor). The top/bottom
-        # bands are (10, 256) and the left/right bands are (256, 10) --
-        # concatenating those 2D slices directly (default axis=0) fails
-        # because their second dimensions don't match. Flatten each band
-        # first: only the aggregate mean over all edge pixels is needed.
-        edges = np.concatenate(
-            [
-                thermal_map[0:10, :].ravel(),
-                thermal_map[-10:, :].ravel(),
-                thermal_map[:, 0:10].ravel(),
-                thermal_map[:, -10:].ravel(),
-            ]
-        )
-
-        # Center should be warmer on average due to view factor
-        assert np.mean(center) > np.mean(edges)
+    def test_even_scene_gives_even_image(self):
+        """A wall of one temperature reads the same in the centre and at the edges."""
+        parts = _looking_at(*[Surface((0, 0, 0), 40.0, "concrete")] * 5)
+        assert max(parts) - min(parts) < 0.05
 
     def test_view_factor_symmetry(self):
         """Test that view factor effect is radially symmetric."""
@@ -260,42 +229,14 @@ class TestThermalIntegration:
         assert np.max(thermal_map) <= 60 + 2  # max_temp + calibration error margin
 
     def test_thermal_material_ordering(self):
-        """Test that thermal images show material emissivity ordering."""
-        agent = Agent(
-            id=1,
-            position=Vector3(0, 0, 0),
-            velocity=Vector3(0, 0, 0),
-            acceleration=Vector3(0, 0, 0),
-        )
-
-        thermal_b64 = agent.generate_thermal_image(calibration_error=0.5)
-        thermal_bytes = base64.b64decode(thermal_b64)
-        thermal_map = np.frombuffer(thermal_bytes, dtype=np.float32).reshape(256, 256)
-
-        # Material order: asphalt, concrete, metal, glass, water, grass, bark, leaves,
-        # soil, plastic, brick
-        # Expected ordering: high emissivity (asphalt, water) > low emissivity (metal)
-        patch_width = 256 // 11
-
-        # Asphalt patch
-        asphalt = np.mean(thermal_map[:, 0:patch_width])
-
-        # Metal patch (index 2)
-        metal = np.mean(thermal_map[:, 2 * patch_width : 3 * patch_width])
-
-        # Water patch (index 4)
-        water = np.mean(thermal_map[:, 4 * patch_width : 5 * patch_width])
-
-        # Asphalt (0.95) should be warmer than metal (0.15)
-        assert asphalt > metal
-
-        # Water (0.98) should be one of warmest
-        assert water > metal
+        """Of things equally hot, the better emitter looks hotter."""
+        names = ["metal", "car", "concrete", "asphalt", "water"]  # by emissivity
+        seen = _looking_at(*[Surface((0, 0, 0), 45.0, name) for name in names])
+        assert seen == sorted(seen)
+        assert seen[-1] - seen[0] > 15
 
     def test_thermal_performance(self):
         """Test that thermal generation is reasonably fast."""
-        import time
-
         agent = Agent(
             id=1,
             position=Vector3(100, 100, 0),
@@ -303,10 +244,11 @@ class TestThermalIntegration:
             acceleration=Vector3(0, 0, 0),
         )
 
-        start = time.time()
-        for _ in range(10):
-            agent.generate_thermal_image(calibration_error=2.0)
-        elapsed = time.time() - start
+        def work():
+            for _ in range(10):
+                agent.generate_thermal_image(calibration_error=2.0)
+
+        elapsed = cpu_seconds(work)
 
         avg_ms = (elapsed / 10) * 1000
         print(f"\nThermal image generation: {avg_ms:.1f}ms per image")

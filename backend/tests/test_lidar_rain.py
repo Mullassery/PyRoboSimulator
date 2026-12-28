@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from services.simulation_engine import Agent, SimulationEngine, Vector3
+from tests.timing import cpu_seconds
 
 
 class TestLidarRainOcclusion:
@@ -332,8 +333,6 @@ class TestLidarIntegration:
 
     def test_lidar_performance(self):
         """Test that Lidar generation is reasonably fast."""
-        import time
-
         agent = Agent(
             id=1,
             position=Vector3(100, 100, 0),
@@ -341,15 +340,16 @@ class TestLidarIntegration:
             acceleration=Vector3(0, 0, 0),
         )
 
-        start = time.time()
-        for _ in range(10):
-            agent.generate_lidar_cloud(
-                rain_intensity=0.3,
-                beam_spread=0.15,
-                multipath_probability=0.05,
-                add_temporal_jitter=True,
-            )
-        elapsed = time.time() - start
+        def work():
+            for _ in range(10):
+                agent.generate_lidar_cloud(
+                    rain_intensity=0.3,
+                    beam_spread=0.15,
+                    multipath_probability=0.05,
+                    add_temporal_jitter=True,
+                )
+
+        elapsed = cpu_seconds(work)
 
         avg_ms = (elapsed / 10) * 1000
         print(f"\nLidar cloud generation: {avg_ms:.1f}ms per cloud")

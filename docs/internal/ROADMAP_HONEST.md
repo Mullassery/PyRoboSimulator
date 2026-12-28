@@ -133,15 +133,8 @@ bottom), not by reading old docs and trusting them.
      bottleneck). Hitting <100ms for 5 agents needs a faster distortion
      implementation, not a mechanical fix.
    - `test_thermal_accuracy.py::TestThermalViewFactor::test_view_factor_center_brightest` --
-     `SimulationEngine.generate_thermal_image`'s base radial gradient adds
-     `distance_effect` (making edges hotter, opposite of the "on-axis is
-     warmest" view-factor physics `_apply_thermal_effects` documents and
-     implements separately). Flipping the sign to match is the obvious fix,
-     but it's coupled to the material-emissivity transform's behavior above
-     vs. below the 20C baseline in `_apply_thermal_effects`, and doing so
-     regressed `test_emissivity_spatial_variation` and
-     `test_thermal_material_ordering` (metal read warmer than asphalt) --
-     reverted. Needs the two effects untangled, not a one-line sign flip.
+     settled (December 2026): both the radial gradient and the material stripes
+     were invented. Thermal images now show the world, and the tests check that.
 3. **FIXED: `npm run lint` works now** (ESLint 9 with `eslint.config.js`). At the time of this audit:
    `"lint": "eslint src --ext ts,tsx"` — `eslint` is not in `dependencies`
    or `devDependencies` (only `typescript`/`vite`/`vitest` are), and there

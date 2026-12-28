@@ -193,7 +193,7 @@ class TestNarrativeConverter:
 
         # Mock the API response
         mock_response = MagicMock()
-        mock_response.content = [MagicMock()]
+        mock_response.content = [MagicMock(type="text")]
         mock_response.content[0].text = (
             '{"title": "Test", "type": "delivery_mission", "difficulty": 0.5}'
         )
@@ -210,7 +210,7 @@ class TestNarrativeConverter:
 
         # Mock API to return invalid JSON
         mock_response = MagicMock()
-        mock_response.content = [MagicMock()]
+        mock_response.content = [MagicMock(type="text")]
         mock_response.content[0].text = "invalid json"
 
         with patch.object(converter._client.messages, "create", return_value=mock_response):

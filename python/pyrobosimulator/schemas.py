@@ -2,7 +2,13 @@
 
 from enum import Enum
 from typing import Optional, Dict, List, Tuple
-from pydantic import BaseModel, Field, ConfigDict
+
+try:
+    from pydantic import BaseModel, Field, ConfigDict
+except ImportError as exc:
+    raise ImportError(
+        "World specifications need extra packages: pip install 'pyrobosimulator[worldgen]'"
+    ) from exc
 
 
 class MaterialType(str, Enum):

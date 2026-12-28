@@ -1,72 +1,56 @@
 # Multi-stage Dockerfile for PyRoboSimulator backend
-# Production-optimized with minimal image size
 
-# Stage 1: Builder
-FROM python:3.11-slim as builder
+# Stage 1: wheels of all dependencies, with MuJoCo and MCAP recording, which
+# /api/v1/sessions needs
+FROM python:3.12-slim AS builder
 
 WORKDIR /build
 
-# Install build dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
-    gcc \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy requirements
-COPY pyproject.toml .
-
-# Create wheels for all dependencies
-RUN pip wheel --no-cache-dir --no-deps --wheel-dir /build/wheels -e .
+COPY pyproject.toml README.md ./
+RUN pip wheel --no-cache-dir --wheel-dir /wheels ".[physics,record]" \
+    && rm /wheels/pyrobosimulator_backend-*.whl
 
 # Stage 2: Runtime
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 WORKDIR /app
 
-# Set environment variables
+# The code imports its modules both as src.x and as x.
+# Cameras are rendered in software; the container has no GPU or display.
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PYTHONPATH=/app:/app/src \
+    MUJOCO_GL=osmesa
 
-# Create non-root user
 RUN useradd -m -u 1000 appuser
 
-# Install runtime dependencies only
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    postgresql-client \
     curl \
+    libosmesa6 \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy wheels from builder
-COPY --from=builder /build/wheels /wheels
+COPY --from=builder /wheels /wheels
+RUN pip install --no-cache-dir --no-index /wheels/* && rm -rf /wheels
 
-# Install Python dependencies from wheels
-RUN pip install --no-cache /wheels/* && \
-    rm -rf /wheels
+COPY src/ ./src/
+COPY alembic/ ./alembic/
+COPY alembic.ini .
 
-# Copy application code
-COPY --chown=appuser:appuser src/ ./src/
-COPY --chown=appuser:appuser config/ ./config/
-COPY --chown=appuser:appuser alembic/ ./alembic/
-COPY --chown=appuser:appuser alembic.ini .
-
-# Set permissions
-RUN chmod -R 755 /app
-
-# Switch to non-root user
 USER appuser
 
-# Expose port
 EXPOSE 8000
 
-# Health check (uses curl from runtime)
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
     CMD curl -f http://localhost:8000/health || exit 1
 
-# Run uvicorn with production settings
+# One worker: users, simulations and sessions are kept in the memory of the
+# process, so a second one would not know them.
 CMD ["uvicorn", "src.main:app", \
      "--host", "0.0.0.0", \
      "--port", "8000", \
-     "--workers", "4", \
+     "--workers", "1", \
      "--access-log"]

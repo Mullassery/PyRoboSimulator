@@ -47,12 +47,12 @@ metadata:
     app: pyrobosim-backend
     version: v0.1.0
 spec:
-  replicas: 3
+  # One, never more: users, simulations and sessions are kept in the memory of
+  # the process. A second replica would not know them, so there is no
+  # autoscaler and no disruption budget either.
+  replicas: 1
   strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxSurge: 1
-      maxUnavailable: 0
+    type: Recreate
   selector:
     matchLabels:
       app: pyrobosim-backend
@@ -61,20 +61,6 @@ spec:
       labels:
         app: pyrobosim-backend
     spec:
-      # Pod anti-affinity to spread replicas across nodes
-      affinity:
-        podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                labelSelector:
-                  matchExpressions:
-                    - key: app
-                      operator: In
-                      values:
-                        - pyrobosim-backend
-                topologyKey: kubernetes.io/hostname
-
       containers:
         - name: backend
           image: gcr.io/your-project/pyrobosim:latest
@@ -180,60 +166,6 @@ spec:
       name: metrics
   selector:
     app: pyrobosim-backend
-
----
-# Horizontal Pod Autoscaler
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
-metadata:
-  name: pyrobosim-backend-hpa
-  namespace: pyrobosim
-spec:
-  scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: pyrobosim-backend
-  minReplicas: 3
-  maxReplicas: 30
-  metrics:
-    - type: Resource
-      resource:
-        name: cpu
-        target:
-          type: Utilization
-          averageUtilization: 70
-    - type: Resource
-      resource:
-        name: memory
-        target:
-          type: Utilization
-          averageUtilization: 80
-  behavior:
-    scaleUp:
-      stabilizationWindowSeconds: 60
-      policies:
-        - type: Percent
-          value: 50
-          periodSeconds: 60
-    scaleDown:
-      stabilizationWindowSeconds: 300
-      policies:
-        - type: Percent
-          value: 50
-          periodSeconds: 60
-
----
-# Pod Disruption Budget
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  name: pyrobosim-backend-pdb
-  namespace: pyrobosim
-spec:
-  minAvailable: 2
-  selector:
-    matchLabels:
-      app: pyrobosim-backend
 
 ---
 # Service Account

@@ -6,6 +6,8 @@ kept in this process's memory, so it is gone after a restart.
 
 import asyncio
 import logging
+import time
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from threading import Event as Flag
@@ -22,6 +24,7 @@ from src.models import (
 )
 from src.services.auth import get_current_user_id
 from src.services.simulation_engine import SimulationEngine
+from src.services.visualization_integration import VisualizationStreamer
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +34,39 @@ TIMESTEP = 0.016
 #: The engine compares every pair of agents in every step. Beyond this a run
 #: takes more than ten minutes or so, and is refused.
 MAX_COMPARISONS = 3_000_000_000
+#: Shortest time between two frames for viewers.
+FRAME_INTERVAL = 1 / 30
+
+
+@dataclass
+class Playback:
+    """How a simulation is being watched. It has no effect on the results.
+
+    With no viewers a run goes as fast as it can. With viewers it goes at
+    ``speed`` times real time, and waits while paused.
+    """
+
+    viewers: int = 0
+    playing: bool = True
+    speed: float = 1.0
+
+    def join(self) -> None:
+        self.viewers += 1
+
+    def leave(self) -> None:
+        self.viewers -= 1
+        if not self.viewers:  # nobody is left who could press play
+            self.playing, self.speed = True, 1.0
+
+    def wait(self, stop: Flag, due: float) -> float:
+        """Wait until the next step is due. Returns when the one after it is."""
+        while self.viewers and not stop.is_set():
+            delay = due - time.monotonic() if self.playing else 0.05
+            if delay <= 0:
+                break
+            stop.wait(min(delay, 0.05))
+        # Up to 0.1 s of lost time is caught up, a pause is not
+        return max(due, time.monotonic() - 0.1) + TIMESTEP / self.speed
 
 
 @dataclass
@@ -41,6 +77,8 @@ class Run:
     events: list[dict[str, Any]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     steps_done: int = 0
+    #: The latest frames for viewers, as (number, MessagePack bytes)
+    frames: deque[tuple[int, bytes]] = field(default_factory=lambda: deque(maxlen=30))
     stop: Flag = field(default_factory=Flag)
     task: Optional["asyncio.Task[None]"] = None
 
@@ -67,9 +105,23 @@ def _simulate(sim: dict[str, Any], run: Run) -> None:
         seed=sim["seed"],
     )
     run.engine = engine
+    playback: Playback = sim["playback"]
+    streamer = VisualizationStreamer(engine, sim["id"])
+    unseen: list[Any] = []  # events since the last frame
+    next_frame = 0.0
+
+    def capture() -> None:
+        frame = streamer._capture_frame(unseen)
+        frame.timestamp_ms = engine.current_time * 1000
+        run.frames.append((streamer.frame_id, frame.to_msgpack()))
+        streamer.frame_id += 1
+        unseen.clear()
+
+    due = time.monotonic()
     for _ in range(_steps(sim)):
+        due = playback.wait(run.stop, due)
         if run.stop.is_set():
-            return
+            break
         for event in engine.step():
             if event.event_type != "step_complete":  # says nothing progress does not
                 run.events.append(
@@ -81,7 +133,16 @@ def _simulate(sim: dict[str, Any], run: Run) -> None:
                         "data": {**event.data, "agent_ids": event.agent_ids},
                     }
                 )
+                unseen.append(event)
         run.steps_done += 1
+        started = time.monotonic()
+        if not playback.viewers:
+            unseen.clear()
+        elif started >= next_frame:
+            capture()
+            # Large worlds get fewer frames, so that they do not slow the run
+            next_frame = started + max(FRAME_INTERVAL, 4 * (time.monotonic() - started))
+    capture()  # how it ended, also for whoever looks later
 
 
 async def _supervise(sim: dict[str, Any], run: Run) -> None:
@@ -172,6 +233,7 @@ async def create_simulation(
         "created_at": _now(),
         "updated_at": _now(),
         "run": Run(),
+        "playback": Playback(),
     }
 
     simulations_db[sim_id] = sim

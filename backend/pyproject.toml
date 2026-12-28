@@ -65,8 +65,9 @@ dependencies = [
     "python-json-logger==2.0.7",
 
     # Utilities
-    "numpy==1.24.3",
-    "scipy==1.11.4",
+    # numpy 1.26 is the first release with Python 3.12 wheels
+    "numpy>=1.26",
+    "scipy>=1.11.4",
     # Floated for the Oct-2026 Pillow advisory batch (fixed in 13.0.0).
     "pillow>=13.0.0",
     "pyyaml>=6.0.1",
@@ -128,6 +129,8 @@ dev = [
 
     # Physics backend tests (MuJoCo)
     "mujoco>=3.5.0",
+    # ROS bag parser tests
+    "rosbags>=0.10",
 ]
 
 # MuJoCo physics backend. Real, pip-installable, no GPU/ROS2/Omniverse
@@ -147,6 +150,11 @@ dashboard = [
 # profile (robotics-ecosystem/PHASE1_ARCHITECTURE.md §6).
 record = [
     "mcap>=1.2.0",
+]
+
+# Reading ROS 1 and ROS 2 bags (src/realtoism/rosbag_parser.py) without ROS.
+rosbag = [
+    "rosbags>=0.10",
 ]
 
 [tool.black]
@@ -179,6 +187,12 @@ warn_unused_configs = true
 [[tool.mypy.overrides]]
 module = "tests.*"
 disallow_untyped_defs = false
+
+# A dependency of rosbags; its stubs crash the pinned mypy
+[[tool.mypy.overrides]]
+module = "apsw.*"
+follow_imports = "skip"
+follow_imports_for_stubs = true
 
 [tool.pylint.messages_control]
 disable = [

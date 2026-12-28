@@ -13,7 +13,6 @@ from src.sensors.noise_models import (
 )
 from src.services.scenario_generation import AdvancedScenarioGenerator
 from src.services.scenario_generator import ScenarioBuilder, SpawnZone
-from src.services.sensors import SensorManager
 from src.services.simulation_engine import SimulationEngine
 
 
@@ -117,17 +116,3 @@ def test_scenarios_repeat():
         return [(s.difficulty, s.environment, s.region, s.weather, s.human_density) for s in made]
 
     assert advanced(1) == advanced(1) != advanced(2)
-
-
-def test_placeholder_sensors_work_and_repeat():
-    def read():
-        manager = SensorManager(agent_id=1)
-        for add in ("rgb", "depth", "lidar", "thermal"):
-            getattr(manager, f"add_{add}_sensor")()
-        return manager.get_all_sensor_readings()
-
-    first, second = read(), read()
-    assert first["depth"].dtype == np.float32 and first["thermal"].dtype == np.float32
-    assert np.array_equal(first["depth"], second["depth"])
-    assert np.array_equal(first["thermal"], second["thermal"])
-    assert first["lidar"] == second["lidar"]

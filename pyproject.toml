@@ -42,6 +42,10 @@ python-source = "python"
 include = ["LICENSE"]
 
 [project.optional-dependencies]
+# pyrobosimulator.schemas and .world_gen
+worldgen = ["anthropic>=0.122", "pydantic>=2.6"]
+# pyrobosimulator.api and .demo, python -m pyrobosimulator
+api = ["anthropic>=0.122", "fastapi>=0.115", "pydantic>=2.6", "requests>=2.31", "uvicorn>=0.30"]
 rl = ["gymnasium>=0.29", "pettingzoo>=1.24"]
 simready = ["usd-core>=23.11"]
 usd = ["usd-core>=23.11"]

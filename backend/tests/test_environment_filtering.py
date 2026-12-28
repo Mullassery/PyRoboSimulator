@@ -4,6 +4,7 @@ import pytest
 
 from services.frame_streaming import AgentFrame, Vector3, WorldFrame
 from services.simulation_engine import SimulationEngine
+from tests.timing import cpu_seconds
 
 
 class TestEnvironmentFiltering:
@@ -247,8 +248,6 @@ class TestPerformanceWithFiltering:
 
     def test_multiple_frames_with_filtering_data(self):
         """Test that multiple frames with filtering data are manageable."""
-        import time
-
         engine = SimulationEngine(
             num_agents=20,
             duration=1.0,
@@ -260,14 +259,14 @@ class TestPerformanceWithFiltering:
 
         streamer = VisualizationStreamer(engine, simulation_id=1)
 
-        start = time.time()
-        for _ in range(30):
-            engine.step()
-            frame = streamer._capture_frame()
-            msgpack_bytes = frame.to_msgpack()
-            assert len(msgpack_bytes) > 0
+        def work():
+            for _ in range(30):
+                engine.step()
+                frame = streamer._capture_frame()
+                msgpack_bytes = frame.to_msgpack()
+                assert len(msgpack_bytes) > 0
 
-        elapsed = time.time() - start
+        elapsed = cpu_seconds(work, tries=1)
         assert elapsed < 5.0  # 30 frames in under 5 seconds
 
 

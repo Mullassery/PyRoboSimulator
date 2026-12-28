@@ -7,6 +7,7 @@ import pytest
 
 from services.sensor_effects import quantize
 from services.simulation_engine import Agent, SimulationEngine, Vector3
+from tests.timing import cpu_seconds
 
 
 class TestDepthQuantization:
@@ -135,8 +136,8 @@ class TestDepthSensorNoise:
 
         # Noise should be range-dependent, roughly proportional to distance
         # Sample pixels at different ranges and compare variance
-        near_pixels = depth_map[256, 250:260]  # Pixels closer to camera
-        far_pixels = depth_map[100, 100:110]  # Pixels further from camera
+        near_pixels = depth_map[500, 200:300]  # Ground just ahead (1 m)
+        far_pixels = depth_map[270, 200:300]  # Ground near the horizon (18 m)
 
         # This is a statistical test, may need adjustment
         assert near_pixels.std() > 0  # Just check noise exists
@@ -299,8 +300,6 @@ class TestDepthMapGeneration:
 
     def test_depth_map_performance(self):
         """Test that depth map generation is fast (<100ms)."""
-        import time
-
         agent = Agent(
             id=1,
             position=Vector3(100, 100, 0),
@@ -308,12 +307,13 @@ class TestDepthMapGeneration:
             acceleration=Vector3(0, 0, 0),
         )
 
-        start = time.time()
-        for _ in range(5):
-            agent.generate_depth_map(
-                min_range=0.1, max_range=300, quantization=0.001, temporal_filter=True
-            )
-        elapsed = time.time() - start
+        def work():
+            for _ in range(5):
+                agent.generate_depth_map(
+                    min_range=0.1, max_range=300, quantization=0.001, temporal_filter=True
+                )
+
+        elapsed = cpu_seconds(work)
 
         # 5 frames should take <0.5 seconds (avg <100ms per frame)
         assert elapsed < 0.5

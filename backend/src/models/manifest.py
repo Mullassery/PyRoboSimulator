@@ -36,7 +36,9 @@ class CollisionSpec(BaseModel):
     box: Optional[List[float]] = Field(
         None, min_length=3, max_length=3, description="[dx, dy, dz] meters, box kind"
     )
-    mesh_ref: Optional[str] = Field(None, description="asset path, mesh kind")
+    mesh_ref: Optional[str] = Field(
+        None, description="asset path, mesh kind; relative to ASSET_DIR in the API"
+    )
 
 
 class VisualSpec(BaseModel):

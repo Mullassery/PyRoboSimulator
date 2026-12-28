@@ -72,8 +72,8 @@ Scope: PyRoboSimulator 0.12.5 (Rust/PyO3 core + FastAPI backend, Apache-2.0). Im
 |---|---|---|---|---|---|
 | Multi-robot / multi-agent worlds | Yes | Yes | Yes | Yes | Parity at the feature level |
 | Physics fidelity (contacts, joints, friction) | Partial | Yes | Yes | Yes | Weaker: core is gravity + Euler + AABB; real dynamics only via MuJoCo |
-| Sensor simulation (RGB/depth/LiDAR/thermal) | Partial | Yes | Yes | Partial | Weaker: streams are procedural/mock, not ray-traced |
-| Synthetic thermal camera | Yes | No | No | No | Ahead: unique among the three |
+| Sensor simulation (RGB/depth/LiDAR/thermal) | Partial | Yes | Yes | Partial | Weaker: rendered or ray-cast with MuJoCo; without it, the world is plain boxes |
+| Synthetic thermal camera | Yes | Yes | No | No | Parity with Gazebo, which has a thermal camera too |
 | Photorealistic rendering | No | Partial | Partial | Yes | Absent: Isaac Lab/Isaac Sim owns RTX rendering |
 | ROS 2 integration | Partial | Yes | Yes | Partial | Weaker/unverified: `ROS2Bridge` exists, no mature bridge evidence |
 | Python-native pip core | Yes | No | Partial | Yes | Ahead of Gazebo/Webots on packaging ergonomics |

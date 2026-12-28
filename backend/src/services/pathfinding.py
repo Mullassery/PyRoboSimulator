@@ -93,6 +93,7 @@ class NavigationMesh:
         }
         self.polygons: Dict[int, NavMeshPolygon] = {}
         self.polygon_counter = 0
+        self.version = 0  # changes whenever routes may have changed
 
     def add_polygon(self, vertices: List[Vector2], walkable: bool = True) -> int:
         """Add polygon to mesh.
@@ -113,6 +114,7 @@ class NavigationMesh:
             walkable=walkable,
         )
         self.polygons[poly_id] = polygon
+        self.version += 1
 
         # Link neighbors
         for other_id, other_poly in self.polygons.items():
@@ -163,40 +165,66 @@ class NavigationMesh:
         return nearest_id
 
     def add_obstacle(self, center: Vector2, radius: float) -> None:
-        """Add circular obstacle by marking intersecting polygons unwalkable.
+        """Add circular obstacle by marking the polygons it overlaps unwalkable.
 
         Args:
             center: Obstacle center
             radius: Obstacle radius
         """
+        self.version += 1
         for poly in self.polygons.values():
-            if poly.center is None:
-                continue
-
-            dist = center.distance_to(poly.center)
-            if dist < radius:
+            if poly.contains_point(center) or any(
+                _distance_to_segment(center, a, b) < radius for a, b in _edges(poly)
+            ):
                 poly.walkable = False
 
     def _polygons_adjacent(self, poly1: NavMeshPolygon, poly2: NavMeshPolygon) -> bool:
-        """Check if two polygons share an edge."""
-        # Simplified: check if centers are close relative to the polygons'
-        # own size. A fixed `self.grid_size * 2.5` threshold only works when
-        # polygons happen to be about as large as grid_size; for larger
-        # hand-built polygons (e.g. 10x10 cells with the default grid_size=1.0)
-        # it never triggers, leaving every polygon neighborless and making
-        # find_path() fail for any path that must cross more than one
-        # polygon. Scale the threshold to each polygon's own radius instead.
-        if poly1.center is None or poly2.center is None:
-            return False
+        """Check if two polygons share (part of) an edge."""
+        return self.shared_edge(poly1, poly2) is not None
 
-        def _radius(poly: NavMeshPolygon) -> float:
-            if not poly.vertices or poly.center is None:
-                return 0.0
-            return max(poly.center.distance_to(v) for v in poly.vertices)
+    def shared_edge(
+        self, poly1: NavMeshPolygon, poly2: NavMeshPolygon
+    ) -> Optional[Tuple[Vector2, Vector2]]:
+        """The stretch of border along which one can cross between two polygons.
 
-        dist = poly1.center.distance_to(poly2.center)
-        threshold = max(self.grid_size * 2.5, (_radius(poly1) + _radius(poly2)) * 0.95)
-        return dist < threshold
+        Touching at a single corner does not count: nothing fits through it.
+        """
+        longest = None
+        longest_length = 0.0
+        for a, b in _edges(poly1):
+            length = a.distance_to(b)
+            if length == 0:
+                continue
+            tolerance = 1e-6 * length
+            ux, uy = (b.x - a.x) / length, (b.y - a.y) / length
+            for c, d in _edges(poly2):
+                # Distance of c and d from the line through a and b.
+                if (
+                    abs((c.x - a.x) * uy - (c.y - a.y) * ux) > tolerance
+                    or abs((d.x - a.x) * uy - (d.y - a.y) * ux) > tolerance
+                ):
+                    continue
+                along = sorted(((p.x - a.x) * ux + (p.y - a.y) * uy) for p in (c, d))
+                start, stop = max(0.0, along[0]), min(length, along[1])
+                if stop - start > max(tolerance, longest_length):
+                    longest_length = stop - start
+                    longest = (
+                        Vector2(a.x + ux * start, a.y + uy * start),
+                        Vector2(a.x + ux * stop, a.y + uy * stop),
+                    )
+        return longest
+
+
+def _edges(poly: NavMeshPolygon) -> List[Tuple[Vector2, Vector2]]:
+    return list(zip(poly.vertices, poly.vertices[1:] + poly.vertices[:1]))
+
+
+def _distance_to_segment(point: Vector2, a: Vector2, b: Vector2) -> float:
+    dx, dy = b.x - a.x, b.y - a.y
+    length_sq = dx * dx + dy * dy
+    along = ((point.x - a.x) * dx + (point.y - a.y) * dy) / length_sq if length_sq else 0.0
+    along = max(0.0, min(1.0, along))
+    return point.distance_to(Vector2(a.x + along * dx, a.y + along * dy))
 
 
 class PathfindingCache:
@@ -273,6 +301,7 @@ class AStarPathfinder:
         self.nav_mesh = nav_mesh
         self.cache = PathfindingCache(cache_size)
         self.paths_calculated = 0
+        self._mesh_version = nav_mesh.version
 
     def find_path(self, start: Vector2, goal: Vector2) -> Optional[List[Vector2]]:
         """Find path from start to goal using A*.
@@ -284,7 +313,10 @@ class AStarPathfinder:
         Returns:
             List of waypoints or None if no path exists
         """
-        # Check cache first
+        # Check cache first; paths found before the mesh changed are void
+        if self._mesh_version != self.nav_mesh.version:
+            self.cache.clear()
+            self._mesh_version = self.nav_mesh.version
         cached_path = self.cache.get(start, goal)
         if cached_path is not None:
             return cached_path
@@ -368,7 +400,11 @@ class AStarPathfinder:
                 if not neighbor_poly.walkable:
                     continue
 
-                tentative_g = g_score[current] + 1
+                if current_poly.center is None or neighbor_poly.center is None:
+                    continue
+                tentative_g = g_score[current] + current_poly.center.distance_to(
+                    neighbor_poly.center
+                )
                 if neighbor_id not in g_score or tentative_g < g_score[neighbor_id]:
                     came_from[neighbor_id] = current
                     g_score[neighbor_id] = tentative_g
@@ -391,6 +427,10 @@ class AStarPathfinder:
     ) -> List[Vector2]:
         """Convert polygon path to waypoint path.
 
+        Each waypoint is the middle of the border crossed next. Between two
+        borders of a convex polygon the straight line stays inside it, which is
+        not true from centre to centre.
+
         Args:
             start: Start position
             goal: Goal position
@@ -404,10 +444,13 @@ class AStarPathfinder:
 
         waypoints = [start]
 
-        for poly_id in polygon_path[1:]:
-            poly = self.nav_mesh.polygons[poly_id]
-            if poly.center:
-                waypoints.append(poly.center)
+        for here, following in zip(polygon_path, polygon_path[1:]):
+            border = self.nav_mesh.shared_edge(
+                self.nav_mesh.polygons[here], self.nav_mesh.polygons[following]
+            )
+            if border is not None:
+                a, b = border
+                waypoints.append(Vector2((a.x + b.x) / 2, (a.y + b.y) / 2))
 
         waypoints.append(goal)
 
@@ -459,40 +502,80 @@ class RVOAvoidance:
         Returns:
             Avoidance velocity
         """
-        if not nearby_agents:
-            # No neighbors, move toward goal
-            to_goal = Vector2(goal.x - position.x, goal.y - position.y)
-            dist = math.sqrt(to_goal.x**2 + to_goal.y**2)
-            if dist > 0:
-                to_goal.x = (to_goal.x / dist) * max_speed
-                to_goal.y = (to_goal.y / dist) * max_speed
-            return to_goal
+        to_goal = Vector2(goal.x - position.x, goal.y - position.y)
+        dist = math.hypot(to_goal.x, to_goal.y)
+        preferred = Vector2(0.0, 0.0)
+        if dist > 0:
+            preferred = Vector2(to_goal.x / dist * max_speed, to_goal.y / dist * max_speed)
 
-        # Build RVO constraints
-
+        # Already overlapping: getting apart comes before anything else.
+        min_sep = 2 * self.agent_radius
+        push = Vector2(0.0, 0.0)
+        others = []
         for neighbor_pos, neighbor_vel in nearby_agents:
             rel_pos = Vector2(neighbor_pos.x - position.x, neighbor_pos.y - position.y)
-            Vector2(velocity.x - neighbor_vel.x, velocity.y - neighbor_vel.y)
+            gap = math.hypot(rel_pos.x, rel_pos.y)
+            if gap < 0.001:
+                continue  # same spot: no direction leads away
+            if gap < min_sep:
+                weight = (min_sep - gap) / gap
+                push.x -= rel_pos.x * weight
+                push.y -= rel_pos.y * weight
+            others.append((rel_pos, neighbor_vel))
+        strength = math.hypot(push.x, push.y)
+        if strength > 1e-9:
+            return Vector2(push.x / strength * max_speed, push.y / strength * max_speed)
 
-            dist_sq = rel_pos.x**2 + rel_pos.y**2
-            dist = math.sqrt(dist_sq)
+        if self._time_to_collision(preferred, velocity, others) >= self.time_horizon:
+            return preferred
 
-            if dist < 0.001:
+        # Try velocities all around and take the one closest to the preferred
+        # velocity, weighed against how soon it would lead to a collision.
+        # Deviating to the right wins ties, so that two agents meeting head-on
+        # step to opposite sides.
+        best, best_cost = Vector2(0.0, 0.0), math.inf
+        aim = math.atan2(preferred.y, preferred.x)
+        for turn in range(-18, 19):
+            angle = aim + math.radians(10 * turn)
+            for share in (1.0, 0.75, 0.5, 0.25, 0.0):
+                speed = max_speed * share
+                candidate = Vector2(speed * math.cos(angle), speed * math.sin(angle))
+                time_left = self._time_to_collision(candidate, velocity, others)
+                cost = math.hypot(candidate.x - preferred.x, candidate.y - preferred.y)
+                if time_left < self.time_horizon:
+                    cost += 2 * max_speed * (self.time_horizon / max(time_left, 1e-3) - 1)
+                if turn > 0:
+                    cost += 1e-6 * max_speed
+                if cost < best_cost:
+                    best, best_cost = candidate, cost
+        return best
+
+    def _time_to_collision(
+        self,
+        candidate: Vector2,
+        velocity: Vector2,
+        others: List[Tuple[Vector2, Vector2]],
+    ) -> float:
+        """Seconds until ``candidate`` hits a neighbor; infinity if it never does.
+
+        A moving neighbor is assumed to do half of the avoiding (that is the
+        "reciprocal" in RVO), a standing one none of it.
+        """
+        soonest = math.inf
+        reach_sq = (2 * self.agent_radius) ** 2
+        for rel_pos, other in others:
+            if math.hypot(other.x, other.y) > 1e-6:
+                approach = Vector2(
+                    2 * candidate.x - velocity.x - other.x, 2 * candidate.y - velocity.y - other.y
+                )
+            else:
+                approach = candidate
+            closing = approach.x * rel_pos.x + approach.y * rel_pos.y
+            speed_sq = approach.x**2 + approach.y**2
+            if closing <= 0 or speed_sq == 0:
                 continue
-
-            min_sep = 2 * self.agent_radius
-            if dist < min_sep:
-                # Too close, move away
-                direction = Vector2(rel_pos.x / dist, rel_pos.y / dist)
-                avoidance = Vector2(direction.x * max_speed, direction.y * max_speed)
-                return avoidance
-
-        # Move toward goal with constraints applied
-        to_goal = Vector2(goal.x - position.x, goal.y - position.y)
-        dist = math.sqrt(to_goal.x**2 + to_goal.y**2)
-
-        if dist > 0:
-            to_goal.x = (to_goal.x / dist) * max_speed
-            to_goal.y = (to_goal.y / dist) * max_speed
-
-        return to_goal
+            gap_sq = rel_pos.x**2 + rel_pos.y**2 - reach_sq
+            root = closing**2 - speed_sq * gap_sq
+            if root > 0:
+                soonest = min(soonest, (closing - math.sqrt(root)) / speed_sq)
+        return soonest

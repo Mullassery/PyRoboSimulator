@@ -26,7 +26,7 @@ resources:
 # Replicas override
 replicas:
   - name: pyrobosim-backend
-    count: 3
+    count: 1  # see deployment.yaml
   - name: postgres
     count: 3
   - name: redis
@@ -61,4 +61,4 @@ patchesStrategicMerge:
     metadata:
       name: pyrobosim-backend
     spec:
-      replicas: 3
+      replicas: 1

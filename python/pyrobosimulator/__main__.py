@@ -1,6 +1,12 @@
 """Run PyRoboSimulator API server."""
 
-import uvicorn
+try:
+    import uvicorn
+except ImportError as exc:
+    raise SystemExit(
+        "The API server needs extra packages: pip install 'pyrobosimulator[api]'"
+    ) from exc
+
 from .api import create_app
 
 if __name__ == "__main__":

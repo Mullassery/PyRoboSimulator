@@ -40,7 +40,7 @@
             }
           ],
           "default": null,
-          "description": "asset path, mesh kind",
+          "description": "asset path, mesh kind; relative to ASSET_DIR in the API",
           "title": "Mesh Ref"
         },
         "radius": {

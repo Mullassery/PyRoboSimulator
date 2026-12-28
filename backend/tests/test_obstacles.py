@@ -4,6 +4,7 @@ import pytest
 
 from services.frame_streaming import Obstacle, WorldFrame
 from services.simulation_engine import SimulationEngine, Vector3
+from tests.timing import cpu_seconds
 
 
 class TestObstacleGeneration:
@@ -279,8 +280,6 @@ class TestObstacleIntegration:
 
     def test_large_number_of_obstacles(self):
         """Test performance with many obstacles."""
-        import time
-
         engine = SimulationEngine(
             num_agents=5,
             duration=1.0,
@@ -288,11 +287,9 @@ class TestObstacleIntegration:
             num_obstacles=100,
         )
 
-        start = time.time()
-        obstacles = engine.get_obstacles()
-        elapsed = time.time() - start
+        elapsed = cpu_seconds(engine.get_obstacles)
 
-        assert len(obstacles) == 100
+        assert len(engine.get_obstacles()) == 100
         assert elapsed < 0.01  # Should be fast
 
 

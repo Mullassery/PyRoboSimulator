@@ -134,7 +134,7 @@ image:
   repository: gcr.io/your-project/pyrobosim
   tag: v0.1.0
 
-replicas: 3
+replicas: 1  # simulations live in the memory of the process
 
 resources:
   requests:
@@ -223,31 +223,10 @@ kubectl port-forward svc/prometheus-grafana 3000:80 -n monitoring
 
 ## Scaling
 
-### Manual Scaling
-
-```bash
-# Scale to 10 replicas
-kubectl scale deployment pyrobosim-backend \
-  --replicas=10 \
-  -n pyrobosim
-
-# Verify
-kubectl get pods -n pyrobosim
-```
-
-### Autoscaling
-
-Already configured in `deployment.yaml`:
-- Min replicas: 3
-- Max replicas: 30
-- Scale on CPU > 70% or Memory > 80%
-
-View HPA status:
-
-```bash
-kubectl get hpa -n pyrobosim
-kubectl describe hpa pyrobosim-backend-hpa -n pyrobosim
-```
+Run one replica with one worker. Users, simulations and sessions are kept in the
+memory of the process, so a second one would not know them, and a restart loses them.
+`deployment.yaml` therefore has one replica, the `Recreate` strategy, no autoscaler and
+no disruption budget. Give the pod more CPU and memory instead.
 
 ## Health Checks
 
@@ -449,10 +428,6 @@ kubectl exec -it <pod-name> -- nslookup postgres.pyrobosim.svc.cluster.local
 kubectl top pods -n pyrobosim
 kubectl top nodes
 
-# Check HPA
-kubectl get hpa -n pyrobosim
-kubectl describe hpa pyrobosim-backend-hpa -n pyrobosim
-
 # Check metrics
 kubectl get --raw /apis/custom.metrics.k8s.io/v1beta1/namespaces/pyrobosim/pods/*/cpu_usage
 ```
@@ -475,7 +450,7 @@ resources:
 
 ### Replica Count
 
-Adjust `replicas` field or HPA `minReplicas`/`maxReplicas`.
+Keep it at 1, see [Scaling](#scaling).
 
 ### Database Connections
 
