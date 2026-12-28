@@ -3,6 +3,7 @@ Realistic sensor noise and distortion models for simulation accuracy.
 """
 
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, Optional, Tuple
 
 import numpy as np
@@ -49,7 +50,7 @@ class GaussianNoiseGenerator:
         Returns:
             Noise array
         """
-        return self._rng.normal(self.mean, self.std_dev, shape)
+        return np.asarray(self._rng.normal(self.mean, self.std_dev, shape))
 
     def apply(self, data: np.ndarray, clip: bool = False) -> np.ndarray:
         """Apply noise to data.
@@ -69,7 +70,7 @@ class GaussianNoiseGenerator:
             # so callers passing a uint8 image expect a uint8 image back,
             # not a float64 array that merely happens to be in [0, 255].
             noisy = np.clip(noisy, 0, 255).astype(data.dtype)
-        return noisy
+        return np.asarray(noisy)
 
 
 class PoissonNoiseGenerator:
@@ -109,7 +110,7 @@ class PoissonNoiseGenerator:
             Sampled noisy signal, same shape as ``lam``
         """
         lam = np.clip(np.asarray(lam, dtype=np.float64), 0, None) * self.gain
-        return self._rng.poisson(lam) / self.gain
+        return np.asarray(self._rng.poisson(lam) / self.gain)
 
     def apply(
         self,
@@ -131,7 +132,7 @@ class PoissonNoiseGenerator:
         noisy = self.generate(data)
         if clip:
             noisy = np.clip(noisy, 0, max_val).astype(data.dtype)
-        return noisy
+        return np.asarray(noisy)
 
 
 class LensDistortionModel:
@@ -182,7 +183,7 @@ class LensDistortionModel:
 
         # Apply distortion by sampling from original image
         distorted = image[y_distorted, x_distorted]
-        return distorted
+        return np.asarray(distorted)
 
 
 class DepthSensorNoise:
@@ -220,7 +221,7 @@ class DepthSensorNoise:
         # Clip to valid range [0, inf)
         noisy_depth = np.maximum(noisy_depth, 0)
 
-        return noisy_depth
+        return np.asarray(noisy_depth)
 
 
 class LidarSimulator:
@@ -328,7 +329,20 @@ class LidarSimulator:
             ranges[finite_mask] + range_noise[finite_mask] + angle_range_error[finite_mask]
         )
 
-        return np.clip(noisy_ranges, 0, self.max_range)
+        return np.asarray(np.clip(noisy_ranges, 0, self.max_range))
+
+
+#: Temperature of the surroundings, and of what stands in them (Celsius).
+AMBIENT_TEMP_C = 20.0
+ENTITY_TEMPS_C = MappingProxyType(
+    {
+        "robot": 35.0,  # self-heating electronics and actuation
+        "human": 36.5,
+        "vehicle": 30.0,
+        "obstacle": 22.0,
+        # anything else is at ambient temperature
+    }
+)
 
 
 class ThermalEmissivityModel:
@@ -399,7 +413,7 @@ class ThermalEmissivityModel:
         apparent_temp_k = np.power(apparent_temp_k4, 0.25)
         apparent_temp_c = apparent_temp_k - 273.15
 
-        return apparent_temp_c
+        return float(apparent_temp_c)
 
     def add_noise(
         self,
@@ -417,7 +431,7 @@ class ThermalEmissivityModel:
         """
         noise = self._rng.normal(0, temp_noise_std_c, thermal_image.shape)
         noisy = thermal_image + noise
-        return noisy
+        return np.asarray(noisy)
 
 
 class SensorNoiseFactory:

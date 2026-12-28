@@ -7,6 +7,7 @@ import pytest
 from PIL import Image
 
 from services.simulation_engine import Agent, SimulationEngine, Vector3
+from tests.timing import cpu_seconds
 
 
 class TestRGBSensor:
@@ -172,11 +173,7 @@ class TestSimulationEngineRGBCapture:
 
     def test_rgb_capture_performance(self, engine):
         """Test that RGB capture is fast (<100ms)."""
-        import time
-
-        start = time.time()
-        engine.get_all_agents_rgb_frames()
-        elapsed = time.time() - start
+        elapsed = cpu_seconds(engine.get_all_agents_rgb_frames)
 
         # Loose wall-clock budget for all 5 agents. Each frame is a genuine
         # 640x480 render+JPEG (~100ms on CI), so the old "<0.1s for 5 agents"

@@ -7,6 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- MuJoCo: free robots are no longer held in place, joints reach their targets and keep
+  them when something is spawned, and models with their own actuators, unnamed joints or
+  soft bodies load. Camera field of view, LiDAR, IMU, GPS and raycasts are right, and boxes
+  in manifests are no longer twice their size.
+- Recordings contain the IMU, LiDAR, GPS, thermal and depth data; it was empty or RGB.
+- `SimulationEngine`: agents no longer walk through obstacles, and depth and LiDAR see
+  them. Planned paths no longer cut through blocked cells, and avoidance steers away.
+- MuJoCo sensors are mounted on their `parent_link` and move with it. They all sat on the
+  root link. The thermal camera sees every link of a robot as warm, not just the root.
+- `SimulationEngine` camera and thermal images show the obstacles, the other agents and the
+  ground. They were a colour gradient and a pattern of stripes.
+- `services/sensors.py` reads the world too. It gave black images and random distances.
+- MuJoCo cameras on a machine without a display say which setting to change.
+- Finding routes around obstacles is about six times faster.
+- The browser viewer gets frames, and its pause and speed controls work. Only the owner of
+  a simulation can watch it, after logging in.
+- `mesh_ref` in a manifest sent to the API can only name files under `ASSET_DIR`. It could
+  name any file on the server.
+- Generated worlds: `world_id` can no longer name a path outside the output folder.
+- The calls to Claude use `claude-sonnet-5-6`. The old default model was retired.
+- `pyrobosimulator dashboard` no longer crashes, and shows facts about the installation
+  instead of sample numbers. Without a command, `pyrobosimulator` prints its help.
+- The examples run. They used a class that never existed.
+- The backend installs on Python 3.12 and later.
+- Both Docker images work: one lacked the Rust core, the other MuJoCo and MCAP.
+- Kubernetes runs one replica. With more, a user's simulation was only on one of them.
+
+### Changed
+
+- Code that made up results now needs something real or raises an error:
+  - `RosBagParser` reads ROS 1 and ROS 2 recordings (`[rosbag]` extra).
+  - `MissionPlanner` needs a `parser`, and `MissionExecutor` a handler per action. A task
+    without one fails.
+  - `ARIDiscoveryEngine` needs `sources`. `should_learn_region` is gone.
+  - `SyntheticDataGenerator` exports the labels of the recording or of models you supply.
+    TFRecord export raises `NotImplementedError`.
+- A MuJoCo sensor on a link the robot does not have is refused. `base`, `base_link` and
+  `root` always work for the root link.
+- `generate_thermal_image(calibration_error=...)` is one fixed offset per camera, not noise.
+- `SensorManager` and the sensors in `services/sensors.py` take an agent, not an `agent_id`.
+  Depth is in metres, not 0 to 1, and `RGBSensor.capture_frame` returns a JPEG.
+- `WorldGenerator` takes `effort` instead of `budget_tokens`.
+- A simulation runs in real time while someone watches it.
+
+### Added
+
+- Sensor readings and recorded sensor messages carry the sensor's `pose_world`.
+- Extras `worldgen` and `api`, and `rosbag` in the backend.
+
 ## [0.14.1] - 2026-12-25
 
 The first published release with the changes under 0.14.0, which never reached PyPI.

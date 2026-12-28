@@ -6,7 +6,7 @@ discover → analyze → aggregate → validate → persist → integrate
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.ari.ari_discovery import ARIDiscoveryEngine
 from src.ari.regional_knowledge import EnvironmentType, KnowledgeStore, RegionalKnowledge
@@ -40,17 +40,22 @@ class ARIOrchestrator:
     """
 
     def __init__(
-        self, config: Optional[ARIConfig] = None, knowledge_store: Optional[KnowledgeStore] = None
+        self,
+        config: Optional[ARIConfig] = None,
+        knowledge_store: Optional[KnowledgeStore] = None,
+        discovery_engine: Optional[ARIDiscoveryEngine] = None,
     ):
         """Initialize ARI orchestrator.
 
         Args:
             config: ARI configuration
             knowledge_store: Knowledge store for persistence
+            discovery_engine: Engine with this application's data sources;
+                `learn_region` fails for an enabled source it does not have
         """
         self._config = config or ARIConfig()
         self._knowledge_store = knowledge_store or KnowledgeStore()
-        self._discovery_engine = ARIDiscoveryEngine()
+        self._discovery_engine = discovery_engine or ARIDiscoveryEngine()
         self._learning_history: Dict[str, Dict[str, Any]] = {}
 
     def needs_learning(self, region_name: str, country: str) -> bool:
@@ -129,6 +134,9 @@ class ARIOrchestrator:
             "analyses": {},
             "confidence": 0.0,
         }
+        # What the sources report about their coverage; nothing is assumed
+        video_ages: List[int] = []
+        geographic_spread_km = 0.0
 
         # Phase 1: YouTube Video Discovery
         if self._config.enable_youtube_learning:
@@ -153,6 +161,7 @@ class ARIOrchestrator:
                 knowledge.roads.observations_count += len(frames)
 
                 video.processed = True
+                video_ages.append(video.recency_days)
 
         # Phase 2: OpenStreetMap Data
         if self._config.enable_osm_learning:
@@ -163,6 +172,8 @@ class ARIOrchestrator:
             )
 
             learning_results["discoveries"]["osm"] = True
+
+            geographic_spread_km = float(osm_data.get("extent_km", 0.0))
 
             # Extract infrastructure from OSM
             osm_infra = osm_data.get("infrastructure", {})
@@ -257,7 +268,9 @@ class ARIOrchestrator:
         if self._config.enable_traffic_learning:
             logger.info("ARI Discovery Phase: Traffic patterns")
 
-            traffic_data = self._discovery_engine.discover_traffic_patterns(region_name, country)
+            traffic_data = self._discovery_engine.discover_traffic_patterns(
+                region_name, country, coordinates
+            )
 
             learning_results["discoveries"]["traffic"] = True
 
@@ -283,11 +296,21 @@ class ARIOrchestrator:
             1 for key in learning_results["discoveries"] if learning_results["discoveries"][key]
         )
 
+        temporal_span_days = max(video_ages) - min(video_ages) if video_ages else 0
+        if (
+            temporal_span_days < self._config.temporal_span_days_minimum
+            or geographic_spread_km < self._config.geographic_spread_km_minimum
+        ):
+            logger.warning(
+                f"ARI: Thin coverage of {region_name}: {temporal_span_days} days, "
+                f"{geographic_spread_km:g} km"
+            )
+
         confidence = self._discovery_engine.estimate_confidence(
             frame_count=knowledge.roads.observations_count,
             source_diversity=source_count,
-            temporal_span_days=self._config.temporal_span_days_minimum,
-            geographic_spread_km=self._config.geographic_spread_km_minimum,
+            temporal_span_days=temporal_span_days,
+            geographic_spread_km=geographic_spread_km,
         )
 
         knowledge.overall_confidence = confidence

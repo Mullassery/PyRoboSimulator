@@ -2,7 +2,7 @@
 
 import asyncio
 import time
-from typing import Optional
+from typing import Any, List, Optional
 
 from services.frame_streaming import (
     AgentFrame,
@@ -64,8 +64,11 @@ class VisualizationStreamer:
                 # Sleep until next frame
                 await asyncio.sleep(frame_interval - elapsed)
 
-    def _capture_frame(self) -> WorldFrame:
+    def _capture_frame(self, events: Optional[List[Any]] = None) -> WorldFrame:
         """Capture current simulation state as frame.
+
+        Args:
+            events: Events to put in the frame (default: the engine's last 10)
 
         Returns:
             WorldFrame with agent positions, events, and sensor data
@@ -78,7 +81,7 @@ class VisualizationStreamer:
             agent_frame = AgentFrame(
                 id=agent.id,
                 position=Vector3(agent.position.x, agent.position.y, 0.0),
-                rotation=Vector3(0.0, 0.0, 0.0),
+                rotation=Vector3(0.0, 0.0, agent.heading()),
                 velocity=Vector3(agent.velocity.x, agent.velocity.y, 0.0),
                 state=agent.state,
                 trajectory=trajectories.get(agent.id),
@@ -87,11 +90,11 @@ class VisualizationStreamer:
 
         # Capture recent events
         event_frames = []
-        for event in self.engine.events[-10:]:  # Last 10 events only
+        for event in self.engine.events[-10:] if events is None else events:
             agent_id = event.agent_ids[0] if event.agent_ids else -1
-            event_pos_data = (
-                event.data.get("position", {"x": 0, "y": 0}) if event.data else {"x": 0, "y": 0}
-            )
+            agent = self.engine.agents.get(agent_id)
+            here = {"x": agent.position.x, "y": agent.position.y} if agent else {}
+            event_pos_data = (event.data or {}).get("position", here)
             event_frame = EventFrame(
                 id=event.id,
                 type=event.event_type,
@@ -135,6 +138,7 @@ class VisualizationStreamer:
             agents=agent_frames,
             events=event_frames,
             sensors=sensors,
+            bounds=[self.engine.x_min, self.engine.x_max, self.engine.y_min, self.engine.y_max],
             obstacles=obstacles if obstacles else None,
         )
 

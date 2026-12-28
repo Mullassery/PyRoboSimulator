@@ -1,6 +1,8 @@
-"""PyRoboSimulator Dashboard - World gen, missions, ROS 2 integration"""
+"""What this installation of PyRoboSimulator can do, for the command line"""
 
-import sys, platform, json
+import json
+import platform
+from importlib.util import find_spec
 from datetime import datetime
 from typing import Optional, Dict, Any
 from dataclasses import dataclass
@@ -31,6 +33,8 @@ class SimpleDashboard:
         print(f"\n{'='*80}\n✓ {data.title}\n  {data.timestamp}\n{'='*80}\n")
         for key, value in data.metrics.items():
             print(f"  {key}: {value}")
+        for alert in data.alerts:
+            print(f"  ! {alert}")
 
 
 class RichDashboard:
@@ -40,51 +44,66 @@ class RichDashboard:
         self.console = Console()
 
     def render(self, data: DashboardMetrics) -> None:
+        from rich.markup import escape
         from rich.table import Table
         self.console.print(f"\n[bold cyan]✓ {data.title}[/bold cyan]")
         table = Table()
         table.add_column("Metric", style="cyan")
         table.add_column("Value", style="green")
         for key, value in data.metrics.items():
-            table.add_row(key, str(value))
+            table.add_row(key, escape(str(value)))
         self.console.print(table)
+        for alert in data.alerts:
+            self.console.print(f"[red]! {escape(alert)}[/red]")
+
+
+def _available(extra: str, *packages: str) -> str:
+    missing = [name for name in packages if find_spec(name) is None]
+    return f"missing, pip install 'pyrobosimulator[{extra}]'" if missing else "installed"
 
 
 class PyRoboSimulatorDashboard:
     def __init__(self, config_path: Optional[str] = None):
         self.config_path = config_path or "./pyrobosimulator.yaml"
-        self.dashboard = get_dashboard_impl("PyRoboSimulator v0.1")
+        self.dashboard = get_dashboard_impl("PyRoboSimulator")
 
-    def get_mock_metrics(self) -> DashboardMetrics:
-        # NOTE: these are hardcoded sample values, not a live read of any
-        # running simulation -- this CLI has no wiring to the FastAPI
-        # backend or a real World instance. Labeled "(sample data)" in the
-        # title so this can't be mistaken for real telemetry.
+    def get_metrics(self) -> DashboardMetrics:
+        """Facts about this installation. No simulation is running to report on."""
+        from . import __version__
+
+        alerts = []
+        try:
+            from ._core import Agent, AgentType, World
+
+            world = World("self-test")
+            world.add_agent(Agent("probe", AgentType.Robot))
+            world.step(0.01)
+            core = "working"
+        except ImportError as exc:
+            core = "missing"
+            alerts.append(f"The compiled core could not be loaded: {exc}")
         return DashboardMetrics(
             datetime.now().isoformat(),
-            "PyRoboSimulator World Engine Dashboard (sample data, not live)",
+            "PyRoboSimulator installation",
             {
-                "Status": "example only — not connected to a running simulation",
-                "World Instances": "3 (sample)",
-                "Agents": "12 (sample)",
-                "Narratives": "47 (sample)",
-                "ROS 2 Nodes": "8 (sample)",
-                "Sensor Fidelity": "RGB/Depth/Lidar/Thermal (sample)",
-                "Physics Accuracy": "98.4% (sample)",
-                "UE5 Render FPS": "120 fps (sample)",
+                "Version": __version__,
+                "Python": platform.python_version(),
+                "Platform": f"{platform.system()} {platform.machine()}",
+                "Rust core": core,
+                "Gymnasium / PettingZoo": _available("rl", "gymnasium", "pettingzoo"),
+                "World generation": _available("worldgen", "anthropic", "pydantic"),
+                "API server": _available(
+                    "api", "anthropic", "fastapi", "pydantic", "requests", "uvicorn"
+                ),
             },
+            alerts,
             [],
-            []
         )
 
-    def run_dashboard(self, interactive: bool = True) -> None:
-        metrics = self.get_mock_metrics()
-        if interactive:
-            self.dashboard.run()
-        else:
-            self.dashboard.render(metrics)
+    def run_dashboard(self) -> None:
+        self.dashboard.render(self.get_metrics())
 
     def export_json(self, output_file: str) -> None:
-        metrics = self.get_mock_metrics()
-        with open(output_file, 'w') as f:
-            json.dump({"metrics": metrics.metrics}, f)
+        metrics = self.get_metrics()
+        with open(output_file, "w") as f:
+            json.dump({"metrics": metrics.metrics, "alerts": metrics.alerts}, f, indent=2)

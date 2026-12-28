@@ -1,14 +1,21 @@
-"""Placeholder sensors: readings of the right shape and range, about nothing.
+"""Sensors with a resolution, field of view and range of your choice.
 
-Black images and random distances, for trying out code that takes sensor data.
-Nothing here looks at a world. See ``simulators.mujoco_backend`` for sensors
-that do, and ``simulation_engine.Agent`` for the synthetic ones of the API.
+They look at the world of the agent that carries them and report exactly what
+is there. ``simulation_engine.Agent.generate_*`` makes the same readings at one
+fixed size, with the noise and faults of real devices.
 """
 
+import io
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import numpy as np
+from PIL import Image
+
+from src.services.scene_geometry import camera_view, cast_rays
+
+if TYPE_CHECKING:
+    from src.services.simulation_engine import Agent
 
 
 @dataclass
@@ -64,243 +71,198 @@ class ThermalConfig(SensorConfig):
     fov_horizontal: float = 60.0
 
 
+def _check_owner(config: SensorConfig, agent: "Agent") -> None:
+    if config.agent_id != agent.id:
+        raise ValueError(
+            f"sensor {config.sensor_id!r} is configured for agent {config.agent_id}, "
+            f"not agent {agent.id}"
+        )
+
+
+def _check_pixel(x: int, y: int, width: int, height: int) -> None:
+    if not (0 <= x < width and 0 <= y < height):
+        raise IndexError(f"pixel ({x}, {y}) is outside the {width}x{height} image")
+
+
 class RGBSensor:
-    """RGB camera sensor simulation."""
+    """RGB camera looking where its agent is heading."""
 
-    def __init__(self, config: RGBConfig):
-        """Initialize RGB sensor.
-
-        Args:
-            config: RGBConfig with camera parameters
-        """
+    def __init__(self, config: RGBConfig, agent: "Agent"):
+        """Mount a camera on an agent."""
+        _check_owner(config, agent)
         self.config = config
+        self.agent = agent
         self.frame_count = 0
-        self._rng = np.random.default_rng((config.agent_id, len(config.sensor_id)))
 
     def capture_frame(self) -> bytes:
-        """Capture RGB frame from camera.
-
-        Returns:
-            JPEG-encoded image data
-        """
-        # In real implementation, this would capture from UE5
-        # For now, return dummy data
-        frame_data = np.zeros(
-            (self.config.height, self.config.width, 3),
-            dtype=np.uint8,
+        """Take a picture (JPEG), blurred by the agent's motion during the exposure."""
+        c = self.config
+        image = self.agent.picture(
+            c.width, c.height, c.fov_horizontal, c.fov_vertical, c.exposure_time
         )
+        buffer = io.BytesIO()
+        picture = Image.fromarray(np.rint(image).astype(np.uint8))
+        # Full colour resolution, so that edges stay where they are
+        picture.save(buffer, format="JPEG", quality=90, subsampling=0)
         self.frame_count += 1
-        return frame_data.tobytes()
+        return buffer.getvalue()
 
     def set_exposure(self, exposure_time: float) -> None:
-        """Set camera exposure time.
-
-        Args:
-            exposure_time: Exposure time in seconds
-        """
+        """Set the exposure time in seconds."""
         self.config.exposure_time = exposure_time
 
     def set_fov(self, horizontal: float, vertical: float) -> None:
-        """Set field of view.
-
-        Args:
-            horizontal: Horizontal FOV in degrees
-            vertical: Vertical FOV in degrees
-        """
+        """Set the field of view in degrees."""
         self.config.fov_horizontal = horizontal
         self.config.fov_vertical = vertical
 
 
 class DepthSensor:
-    """Depth camera sensor simulation."""
+    """Depth camera looking where its agent is heading."""
 
-    def __init__(self, config: DepthConfig):
-        """Initialize depth sensor.
-
-        Args:
-            config: DepthConfig with camera parameters
-        """
+    def __init__(self, config: DepthConfig, agent: "Agent"):
+        """Mount a depth camera on an agent."""
+        _check_owner(config, agent)
         self.config = config
+        self.agent = agent
         self.frame_count = 0
-        self._rng = np.random.default_rng((config.agent_id, len(config.sensor_id)))
 
-    def capture_depth_map(self) -> np.ndarray:
-        """Capture depth map.
+    def _depth(self) -> np.ndarray[Any, Any]:
+        c, agent = self.config, self.agent
+        view = camera_view(
+            agent.surroundings(),
+            agent.sensor_origin(),
+            agent.heading(),
+            c.width,
+            c.height,
+            c.max_range,
+            c.fov_horizontal,
+        )
+        return np.asarray(np.maximum(view.depth, np.float32(c.min_range)))
 
-        Returns:
-            Depth map as float32 array (normalized 0-1, or raw meters)
+    def capture_depth_map(self) -> np.ndarray[Any, Any]:
+        """Depth along the viewing axis in metres (height x width, float32).
+
+        `max_range` where there is nothing, `min_range` for anything nearer.
         """
-        # Depth values normalized to 0-1 range
-        depth_map = self._rng.uniform(
-            0,
-            1,
-            size=(self.config.height, self.config.width),
-        ).astype(np.float32)
+        depth_map = self._depth()
         self.frame_count += 1
         return depth_map
 
     def get_depth_at_pixel(self, x: int, y: int) -> float:
-        """Get depth value at pixel coordinates.
-
-        Args:
-            x: Pixel X coordinate
-            y: Pixel Y coordinate
-
-        Returns:
-            Depth value in meters
-        """
-        # Return depth in meters (0 to max_range)
-        # In real implementation, query depth map or physics
-        return float(self._rng.uniform(0, self.config.max_range))
+        """Depth in metres at column `x`, row `y`."""
+        _check_pixel(x, y, self.config.width, self.config.height)
+        return float(self._depth()[y, x])
 
     def set_range(self, min_range: float, max_range: float) -> None:
-        """Set depth range.
-
-        Args:
-            min_range: Minimum range in meters
-            max_range: Maximum range in meters
-        """
+        """Set the nearest and farthest distance measured, in metres."""
         self.config.min_range = min_range
         self.config.max_range = max_range
 
 
 class LidarSensor:
-    """Lidar (3D laser scanner) sensor simulation."""
+    """LiDAR whose horizontal field of view is centred on its agent's heading."""
 
-    def __init__(self, config: LidarConfig):
-        """Initialize lidar sensor.
-
-        Args:
-            config: LidarConfig with lidar parameters
-        """
+    def __init__(self, config: LidarConfig, agent: "Agent"):
+        """Mount a LiDAR on an agent."""
+        _check_owner(config, agent)
         self.config = config
+        self.agent = agent
         self.frame_count = 0
-        self._rng = np.random.default_rng((config.agent_id, len(config.sensor_id)))
+
+    def _directions(
+        self, rays: np.ndarray[Any, Any], layers: np.ndarray[Any, Any]
+    ) -> np.ndarray[Any, Any]:
+        """Unit vectors of beams in world axes. Rays turn to the left, layers go up."""
+        c = self.config
+        vertical = np.radians((layers / c.num_layers_vertical - 0.5) * c.fov_vertical)
+        horizontal = self.agent.heading() + np.radians(
+            (rays / c.num_rays_horizontal - 0.5) * c.fov_horizontal
+        )
+        flat = np.cos(vertical)
+        return np.column_stack(
+            [flat * np.cos(horizontal), flat * np.sin(horizontal), np.sin(vertical)]
+        )
+
+    def _distances(self, directions: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+        agent = self.agent
+        return cast_rays(
+            agent.surroundings(), agent.sensor_origin(), directions, self.config.max_range
+        )
 
     def capture_point_cloud(self) -> List[Tuple[float, float, float]]:
-        """Capture point cloud scan.
+        """One scan, layer by layer.
 
-        Returns:
-            List of (x, y, z) points in meters
+        Points are in metres from the sensor, in world axes. A beam that meets
+        nothing gives a point at `max_range`.
         """
-        points = []
-
-        for layer in range(self.config.num_layers_vertical):
-            # Vertical angle for this layer
-            vertical_angle = (
-                -self.config.fov_vertical / 2
-                + (layer / self.config.num_layers_vertical) * self.config.fov_vertical
-            )
-
-            for ray in range(self.config.num_rays_horizontal):
-                # Horizontal angle for this ray
-                horizontal_angle = (
-                    ray / self.config.num_rays_horizontal
-                ) * self.config.fov_horizontal
-
-                # Random distance for demo
-                distance = self._rng.uniform(0, self.config.max_range)
-
-                # Convert spherical to cartesian
-                vert_rad = np.radians(vertical_angle)
-                horz_rad = np.radians(horizontal_angle)
-
-                x = distance * np.cos(vert_rad) * np.cos(horz_rad)
-                y = distance * np.cos(vert_rad) * np.sin(horz_rad)
-                z = distance * np.sin(vert_rad)
-
-                points.append((float(x), float(y), float(z)))
-
+        c = self.config
+        layers = np.repeat(np.arange(c.num_layers_vertical), c.num_rays_horizontal)
+        rays = np.tile(np.arange(c.num_rays_horizontal), c.num_layers_vertical)
+        beams = self._directions(rays, layers)
+        points = beams * self._distances(beams)[:, None]
         self.frame_count += 1
-        return points
+        return [(x, y, z) for x, y, z in points.tolist()]
 
     def raycast(self, ray_index: int, layer_index: int) -> Tuple[float, bool]:
-        """Perform single raycast.
+        """Distance in metres of one beam of the scan, and whether it hit anything.
 
-        Args:
-            ray_index: Ray index (0 to num_rays_horizontal)
-            layer_index: Layer index (0 to num_layers_vertical)
-
-        Returns:
-            (distance, hit) tuple where distance is in meters
+        A beam that meets nothing gives (`max_range`, False).
         """
-        # Simulate raycast
-        hit = self._rng.random() > 0.3  # 70% hit probability
-        distance = self._rng.uniform(0, self.config.max_range) if hit else self.config.max_range
-        return (distance, hit)
+        c = self.config
+        if not (
+            0 <= ray_index < c.num_rays_horizontal and 0 <= layer_index < c.num_layers_vertical
+        ):
+            raise IndexError(f"the scan has no beam {ray_index} in layer {layer_index}")
+        beam = self._directions(np.array([ray_index]), np.array([layer_index]))
+        distance = float(self._distances(beam)[0])
+        return distance, distance < c.max_range
 
     def set_fov(self, horizontal: float, vertical: float) -> None:
-        """Set field of view.
-
-        Args:
-            horizontal: Horizontal FOV in degrees
-            vertical: Vertical FOV in degrees
-        """
+        """Set the field of view in degrees."""
         self.config.fov_horizontal = horizontal
         self.config.fov_vertical = vertical
 
 
 class ThermalSensor:
-    """Thermal (infrared) camera sensor simulation."""
+    """Thermal camera looking where its agent is heading."""
 
-    def __init__(self, config: ThermalConfig):
-        """Initialize thermal sensor.
-
-        Args:
-            config: ThermalConfig with camera parameters
-        """
+    def __init__(self, config: ThermalConfig, agent: "Agent"):
+        """Mount a thermal camera on an agent."""
+        _check_owner(config, agent)
         self.config = config
+        self.agent = agent
         self.frame_count = 0
-        self._rng = np.random.default_rng((config.agent_id, len(config.sensor_id)))
 
-    def capture_thermal_image(self) -> np.ndarray:
-        """Capture thermal image.
+    def _temperatures(self) -> np.ndarray[Any, Any]:
+        c = self.config
+        image = self.agent.temperatures(c.width, c.height, c.fov_horizontal)
+        return np.asarray(np.clip(image, c.min_temp, c.max_temp), dtype=np.float32)
 
-        Returns:
-            Thermal image as float32 array (temperature in Celsius)
-        """
-        # Random temperature values in range
-        thermal_image = self._rng.uniform(
-            self.config.min_temp,
-            self.config.max_temp,
-            size=(self.config.height, self.config.width),
-        ).astype(np.float32)
+    def capture_thermal_image(self) -> np.ndarray[Any, Any]:
+        """Apparent temperatures in Celsius (height x width, float32)."""
+        image = self._temperatures()
         self.frame_count += 1
-        return thermal_image
+        return image
 
     def get_temperature_at_pixel(self, x: int, y: int) -> float:
-        """Get temperature at pixel coordinates.
-
-        Args:
-            x: Pixel X coordinate
-            y: Pixel Y coordinate
-
-        Returns:
-            Temperature in Celsius
-        """
-        return float(self._rng.uniform(self.config.min_temp, self.config.max_temp))
+        """Apparent temperature in Celsius at column `x`, row `y`."""
+        _check_pixel(x, y, self.config.width, self.config.height)
+        return float(self._temperatures()[y, x])
 
     def set_temperature_range(self, min_temp: float, max_temp: float) -> None:
-        """Set temperature range.
-
-        Args:
-            min_temp: Minimum temperature in Celsius
-            max_temp: Maximum temperature in Celsius
-        """
+        """Set the lowest and highest temperature measured, in Celsius."""
         self.config.min_temp = min_temp
         self.config.max_temp = max_temp
 
 
 class SensorManager:
-    """Manages all sensors for an agent."""
+    """The sensors one agent carries."""
 
-    def __init__(self, agent_id: int):
-        """Initialize sensor manager.
-
-        Args:
-            agent_id: Agent ID
-        """
-        self.agent_id = agent_id
+    def __init__(self, agent: "Agent"):
+        """Prepare to mount sensors on an agent, such as `engine.agents[0]`."""
+        self.agent = agent
+        self.agent_id = agent.id
         self.rgb_sensor: Optional[RGBSensor] = None
         self.depth_sensor: Optional[DepthSensor] = None
         self.lidar_sensor: Optional[LidarSensor] = None
@@ -317,7 +279,7 @@ class SensorManager:
         """
         if config is None:
             config = RGBConfig(sensor_id="rgb", agent_id=self.agent_id, update_frequency=30)
-        self.rgb_sensor = RGBSensor(config)
+        self.rgb_sensor = RGBSensor(config, self.agent)
         return self.rgb_sensor
 
     def add_depth_sensor(self, config: Optional[DepthConfig] = None) -> DepthSensor:
@@ -331,7 +293,7 @@ class SensorManager:
         """
         if config is None:
             config = DepthConfig(sensor_id="depth", agent_id=self.agent_id, update_frequency=30)
-        self.depth_sensor = DepthSensor(config)
+        self.depth_sensor = DepthSensor(config, self.agent)
         return self.depth_sensor
 
     def add_lidar_sensor(self, config: Optional[LidarConfig] = None) -> LidarSensor:
@@ -345,7 +307,7 @@ class SensorManager:
         """
         if config is None:
             config = LidarConfig(sensor_id="lidar", agent_id=self.agent_id, update_frequency=30)
-        self.lidar_sensor = LidarSensor(config)
+        self.lidar_sensor = LidarSensor(config, self.agent)
         return self.lidar_sensor
 
     def add_thermal_sensor(self, config: Optional[ThermalConfig] = None) -> ThermalSensor:
@@ -363,18 +325,21 @@ class SensorManager:
                 agent_id=self.agent_id,
                 update_frequency=30,
             )
-        self.thermal_sensor = ThermalSensor(config)
+        self.thermal_sensor = ThermalSensor(config, self.agent)
         return self.thermal_sensor
 
-    def get_all_sensor_readings(self) -> Dict[str, Any]:
+    def get_all_sensor_readings(self, timestamp: Optional[float] = None) -> Dict[str, Any]:
         """Get readings from all installed sensors.
+
+        Args:
+            timestamp: Simulation time to put on them, such as `engine.current_time`
 
         Returns:
             Dictionary with sensor readings
         """
         readings: Dict[str, Any] = {
             "agent_id": self.agent_id,
-            "timestamp": None,  # Would be filled by UE5
+            "timestamp": timestamp,
         }
 
         if self.rgb_sensor:

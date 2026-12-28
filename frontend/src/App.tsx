@@ -5,6 +5,7 @@ import { useViewPresets } from './hooks/useViewPresets'
 import Controls from './components/Controls'
 import SensorPanel from './components/SensorPanel'
 import EventLog from './components/EventLog'
+import { fitWorld, WorldBounds } from './services/worldTransform'
 import './App.css'
 
 interface Agent {
@@ -46,11 +47,22 @@ interface WorldFrame {
   events: Event[]
   sensors?: Record<string, SensorData>
   obstacles?: Obstacle[]
+  bounds?: WorldBounds
 }
 
-function App() {
+/** Half of what the top-down view shows from top to bottom */
+const TOP_DOWN_HALF_HEIGHT = 300
+
+interface AppProps {
+  token: string
+  onLogout: () => void
+}
+
+function App({ token, onLogout }: AppProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const sceneRef = useRef<THREE.Scene | null>(null)
+  // Agents, obstacles and trajectories, in the coordinates of the simulation
+  const worldRef = useRef<THREE.Group>(new THREE.Group())
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
   const agentMeshesRef = useRef<Map<number, THREE.Mesh>>(new Map())
   const obstaclesMeshesRef = useRef<Map<number, THREE.Mesh>>(new Map())
@@ -65,7 +77,7 @@ function App() {
   const rafIdRef = useRef<number | null>(null)
 
   const simulationId = new URLSearchParams(window.location.search).get('id') || '1'
-  const { frame, isConnected, sendCommand } = useWebSocket(simulationId)
+  const { frame, isConnected, isRefused, sendCommand } = useWebSocket(simulationId, token)
 
   const [playing, setPlaying] = useState(true)
   const [speed, setSpeed] = useState(1.0)
@@ -111,6 +123,7 @@ function App() {
     const scene = new THREE.Scene()
     scene.background = new THREE.Color(0x1a1a1a)
     sceneRef.current = scene
+    scene.add(worldRef.current)
 
     // Camera
     const camera = new THREE.PerspectiveCamera(75, width / height, 0.1, 10000)
@@ -140,8 +153,8 @@ function App() {
     // World bounds
     const boundingBox = new THREE.Box3Helper(
       new THREE.Box3(
-        new THREE.Vector3(-250, -250, -10),
-        new THREE.Vector3(250, 250, 10)
+        new THREE.Vector3(-250, -10, -250),
+        new THREE.Vector3(250, 10, 250)
       ),
       0xffff00
     )
@@ -166,8 +179,8 @@ function App() {
         cameraRef.current.updateProjectionMatrix()
       } else if (cameraRef.current instanceof THREE.OrthographicCamera) {
         const scale = newWidth / newHeight
-        cameraRef.current.left = -500 * scale
-        cameraRef.current.right = 500 * scale
+        cameraRef.current.left = -TOP_DOWN_HALF_HEIGHT * scale
+        cameraRef.current.right = TOP_DOWN_HALF_HEIGHT * scale
         cameraRef.current.updateProjectionMatrix()
       }
       renderer.setSize(newWidth, newHeight)
@@ -294,8 +307,13 @@ function App() {
     switch (cameraMode) {
       case 'topdown': {
         if (!(cameraRef.current instanceof THREE.OrthographicCamera)) {
-          const ortho = new THREE.OrthographicCamera(-500, 500, -500, 500, 0.1, 10000)
+          const width = canvasRef.current?.clientWidth || 800
+          const height = canvasRef.current?.clientHeight || 600
+          const half = TOP_DOWN_HALF_HEIGHT
+          const side = (half * width) / height
+          const ortho = new THREE.OrthographicCamera(-side, side, half, -half, 0.1, 10000)
           ortho.position.set(0, 500, 0)
+          ortho.up.set(0, 0, -1) // the simulation's y axis points up on the screen
           ortho.lookAt(0, 0, 0)
           if (cameraRef.current instanceof THREE.PerspectiveCamera) {
             sceneRef.current.remove(cameraRef.current)
@@ -314,12 +332,9 @@ function App() {
 
           if (agent) {
             const offset = 30
-            cameraRef.current.position.set(
-              agent.pos[0] + offset,
-              agent.pos[1] + offset,
-              agent.pos[2] + offset
-            )
-            cameraTargetRef.current.set(agent.pos[0], agent.pos[1], agent.pos[2])
+            const target = worldRef.current.localToWorld(new THREE.Vector3(...agent.pos))
+            cameraRef.current.position.copy(target).addScalar(offset)
+            cameraTargetRef.current.copy(target)
             cameraRef.current.lookAt(cameraTargetRef.current)
           }
         }
@@ -349,6 +364,8 @@ function App() {
 
     const frameData = frame as WorldFrame
 
+    if (frameData.bounds) fitWorld(worldRef.current, frameData.bounds)
+
     // Initialize obstacles (one-time)
     if (!obstaclesInitializedRef.current && frameData.obstacles) {
       frameData.obstacles.forEach((obstacle: Obstacle) => {
@@ -360,7 +377,7 @@ function App() {
         const mesh = new THREE.Mesh(geometry, material)
         mesh.position.set(obstacle.pos[0], obstacle.pos[1], obstacle.pos[2])
         mesh.userData.obstacleId = obstacle.id
-        sceneRef.current!.add(mesh)
+        worldRef.current.add(mesh)
         obstaclesMeshesRef.current.set(obstacle.id, mesh)
       })
       obstaclesInitializedRef.current = true
@@ -378,12 +395,13 @@ function App() {
         })
         mesh = new THREE.Mesh(geometry, material)
         mesh.userData.agentId = agent.id
-        sceneRef.current!.add(mesh)
+        worldRef.current.add(mesh)
         agentMeshesRef.current.set(agent.id, mesh)
       }
 
-      // Update position and color
+      // Update position and color. Agents look equally large in any world.
       mesh.position.set(agent.pos[0], agent.pos[1], agent.pos[2])
+      mesh.scale.setScalar(1 / worldRef.current.scale.x)
       ;(mesh.material as THREE.MeshPhongMaterial).color.set(getAgentColor(agent.state))
 
       // Update trajectory if available and enabled
@@ -399,7 +417,7 @@ function App() {
             opacity: 0.6,
           })
           line = new THREE.LineSegments(geometry, material)
-          sceneRef.current!.add(line)
+          worldRef.current.add(line)
           trajectoryLinesRef.current.set(agent.id, line)
         }
 
@@ -424,13 +442,13 @@ function App() {
     const currentAgentIds = new Set(frameData.agents.map((a) => a.id))
     agentMeshesRef.current.forEach((mesh, agentId) => {
       if (!currentAgentIds.has(agentId)) {
-        sceneRef.current?.remove(mesh)
+        worldRef.current.remove(mesh)
         agentMeshesRef.current.delete(agentId)
 
         // Also remove trajectory
         const line = trajectoryLinesRef.current.get(agentId)
         if (line) {
-          sceneRef.current?.remove(line)
+          worldRef.current.remove(line)
           line.geometry.dispose()
           ;(line.material as THREE.LineBasicMaterial).dispose()
           trajectoryLinesRef.current.delete(agentId)
@@ -479,7 +497,17 @@ function App() {
           <div className={`connection-status ${isConnected ? 'connected' : 'disconnected'}`}>
             {isConnected ? 'Connected' : 'Disconnected'}
           </div>
+          <button className="btn" onClick={onLogout}>
+            Log out
+          </button>
         </div>
+
+        {isRefused && (
+          <p className="refused" role="alert">
+            Could not open simulation {simulationId}. It may not exist or not be yours, the login
+            may have expired (log out and in again), or the server may be down.
+          </p>
+        )}
 
         <Controls
           playing={playing}

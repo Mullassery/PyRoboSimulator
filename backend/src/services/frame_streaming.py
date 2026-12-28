@@ -134,11 +134,13 @@ class WorldFrame:
     events: List[EventFrame]
     sensors: Optional[Dict[int, SensorData]] = None
     obstacles: Optional[List[Obstacle]] = None
+    bounds: Optional[List[float]] = None  # [min x, max x, min y, max y]
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for serialization."""
         return {
             "type": "frame",
+            "bounds": self.bounds,
             "frame_id": self.frame_id,
             "timestamp_ms": self.timestamp_ms,
             "agents": [agent.to_dict() for agent in self.agents],

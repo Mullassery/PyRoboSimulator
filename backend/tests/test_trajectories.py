@@ -5,6 +5,7 @@ import pytest
 from services.frame_streaming import AgentFrame, Vector3, WorldFrame
 from services.simulation_engine import SimulationEngine
 from services.visualization_integration import VisualizationStreamer
+from tests.timing import cpu_seconds
 
 
 class TestAgentTrajectory:
@@ -321,8 +322,6 @@ class TestTrajectoryPerformance:
 
     def test_trajectory_recording_overhead(self):
         """Test that trajectory recording doesn't significantly impact performance."""
-        import time
-
         engine = SimulationEngine(
             num_agents=100,
             duration=1.0,
@@ -330,17 +329,16 @@ class TestTrajectoryPerformance:
             num_obstacles=0,
         )
 
-        start = time.time()
-        for _ in range(10):
-            engine.step()
-        elapsed = time.time() - start
+        def work():
+            for _ in range(10):
+                engine.step()
+
+        elapsed = cpu_seconds(work, tries=1)  # the first steps plan the routes
 
         assert elapsed < 1.0  # Should be reasonably fast
 
     def test_large_trajectory_retrieval(self):
         """Test retrieving large trajectories."""
-        import time
-
         engine = SimulationEngine(
             num_agents=10,
             duration=1.0,
@@ -351,11 +349,9 @@ class TestTrajectoryPerformance:
         for _ in range(100):
             engine.step()
 
-        start = time.time()
-        all_trajs = engine.get_all_agent_trajectories(max_points=500)
-        elapsed = time.time() - start
+        elapsed = cpu_seconds(lambda: engine.get_all_agent_trajectories(max_points=500))
 
-        assert len(all_trajs) == 10
+        assert len(engine.get_all_agent_trajectories(max_points=500)) == 10
         assert elapsed < 0.05
 
 

@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from services.simulation_engine import Agent, SimulationEngine, Vector3
+from tests.timing import cpu_seconds
 
 
 class TestThermalSensor:
@@ -141,11 +142,7 @@ class TestSimulationEngineThermalCapture:
 
     def test_thermal_capture_performance(self, engine):
         """Test that thermal capture is fast (<100ms for 3 agents)."""
-        import time
-
-        start = time.time()
-        engine.get_all_agents_thermal_images()
-        elapsed = time.time() - start
+        elapsed = cpu_seconds(engine.get_all_agents_thermal_images)
 
         assert elapsed < 0.1
 

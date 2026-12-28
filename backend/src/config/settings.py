@@ -1,7 +1,7 @@
 """Application settings & configuration."""
 
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings
@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     MAX_AGENTS: int = 1_000_000
     MAX_SIMULATION_DURATION: int = 3600
     DEFAULT_TIMESTEP: float = 0.016
+
+    # Folder with the model files that a manifest's mesh_ref may name. Without
+    # it, sessions started over the API cannot use mesh collisions.
+    ASSET_DIR: Optional[str] = None
 
     # Monitoring
     PROMETHEUS_PORT: int = 8001

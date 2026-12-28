@@ -18,6 +18,7 @@ from src.realtoism import (
     TrajectoryExtractor,
     TrajectoryMetrics,
 )
+from src.realtoism.rosbag_parser import RosBagMetadata
 
 
 class TestRosBagParser:
@@ -97,15 +98,6 @@ class TestRosBagParser:
 
         assert gps.latitude == 37.7749
         assert gps.gps_quality == 0
-
-    def test_mock_parse_creates_data(self):
-        """Test mock parser generates synthetic data."""
-        parser = RosBagParser()
-        metadata = parser._mock_parse("test.bag")
-
-        assert metadata is not None
-        assert metadata.duration_sec > 0
-        assert len(parser.get_poses()) > 0
 
 
 class TestTrajectoryExtractor:
@@ -303,7 +295,7 @@ class TestSensorReplayEngine:
     def test_sensor_summary(self):
         """Test sensor summary."""
         parser = RosBagParser()
-        parser._mock_parse("test.bag")
+        parser._images.append(RosImage(1.0, "cam", "front", 4, 4, "rgb8"))
         engine = SensorReplayEngine(parser)
 
         summary = engine.get_sensor_summary()
@@ -427,14 +419,10 @@ class TestRealToSimIntegration:
 
     def test_complete_realtoism_workflow(self):
         """Test complete real-to-sim workflow."""
-        # Parse (mock) rosbag
-        parser = RosBagParser()
-        metadata = parser._mock_parse("test.bag")
-
-        assert metadata is not None
-
-        # Extract trajectory
-        poses = parser.get_poses()
+        poses = [
+            RosPose(0.6 * i, "odom", (0.3 * i, 0.2 * i**0.5, 0.0), (0.0, 0.0, 0.0, 1.0))
+            for i in range(100)
+        ]
         extractor = TrajectoryExtractor()
         segments, metrics = extractor.extract_trajectory(poses)
 
@@ -445,7 +433,7 @@ class TestRealToSimIntegration:
         converter = ExecutionLogConverter()
         narrative = converter._create_narrative_from_execution(
             robot_name="robot_0",
-            metadata=metadata,
+            metadata=RosBagMetadata("test.bag", 59.4, 100, 0.0, 59.4, {"/odom": 100}),
             poses=poses,
             segments=segments,
             metrics=metrics,
@@ -457,7 +445,7 @@ class TestRealToSimIntegration:
         assert len(narrative.sequences) > 0
 
         # Replay sensors
-        engine = SensorReplayEngine(parser)
+        engine = SensorReplayEngine(RosBagParser())
         engine.start_replay()
 
         assert engine._state.is_playing is True

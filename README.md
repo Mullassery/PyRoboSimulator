@@ -92,10 +92,10 @@ PyRoboSimulator is **NVIDIA-optional today**. The core, tests, and the working M
 | Rust core physics (`World.step`, gravity, collision) | **Beta**, unit-tested |
 | RocksDB event log (`StorageEngine`) | **Beta** |
 | FastAPI simulation service + REST/SSE | **Beta**: a started simulation runs `SimulationEngine`; kept in memory, one process |
-| Browser viewer (`frontend/`) | **Not connected**: it builds and is tested, but the service never sends it a frame |
+| Browser viewer (`frontend/`) | **Beta**: log in and watch your own simulation live |
 | MuJoCo physics backend | **Beta** (optional `[physics]`) |
 | Procedural scenarios (parking lot, warehouse, urban street) | **Beta** |
-| Synthetic RGB / depth / LiDAR / thermal streams | **Beta** — mock/procedural data, not ray-traced |
+| RGB / depth / LiDAR / thermal without MuJoCo | **Beta**: all look at the obstacles, agents and ground of the world, drawn as plain boxes |
 | Deterministic domain randomization | **Beta** for seeded draws; bit-exact cross-machine MuJoCo not verified |
 | Gymnasium / PettingZoo adapters | **Beta** (`[rl]`) |
 | Isaac Sim backend | **Alpha**: an adapter, never run on real hardware; fails fast without it |
@@ -116,24 +116,27 @@ The two are not interchangeable — read **What it is not** before copying any e
 
 ```mermaid
 flowchart LR
-    Client[REST / SSE client] --> API[FastAPI service]
-    API --> Engine[SimulationEngine]
-    Engine --> Physics{Physics backend}
+    Client[REST / SSE client, browser viewer] --> API[FastAPI service]
+    API -->|simulations| Engine[SimulationEngine: points in 2D]
+    API -->|sessions| Runner[ScenarioRunner]
+    Runner --> Physics{Physics backend}
     Physics -->|working| MuJoCo[MuJoCo]
     Physics -->|stub| Gazebo[Gazebo]
     Physics -->|unverified adapter| Isaac[Isaac Sim]
-    Engine --> Sensors[Synthetic RGB / depth / LiDAR / thermal]
+    Engine --> Sensors[Camera, depth, LiDAR and thermal of the boxes in the world]
     Engine --> Store[(In-memory stores)]
     Core[Rust core: World / Agent / Storage] -.separate pip install.-> Client
 ```
 
 ## Simulated, and really computed
 
-| Computed from the world | Made up, in the right shape |
-|---|---|
-| Positions, velocities, collisions and goals (`SimulationEngine`, Rust core) | `SimulationEngine` camera, depth, LiDAR and thermal frames: patterns that depend on the agent's position and speed, not on what is around it |
-| MuJoCo dynamics, contacts, ground truth, and its camera, depth, LiDAR, IMU, GPS and thermal readings | `services/sensors.py`: black images and random distances |
-| Noise, distortion, rain and multipath applied to a reading you supply (`sensors/noise_models.py`) | What the regional learner (`src/ari`) says it learned from YouTube and OpenStreetMap: fixed sample data, nothing is downloaded |
+These are computed from the world. Only `MockBackend` makes up sensor data; it is for
+testing code without a simulator.
+
+- Positions, velocities, collisions and goals (`SimulationEngine`, Rust core), and what `SimulationEngine` cameras, depth, LiDAR and thermal see of the obstacles, agents and ground
+- The same with a resolution, field of view and range of your choice, without noise: `SensorManager(engine.agents[0])` in `services/sensors.py`
+- MuJoCo dynamics, contacts, ground truth, and its camera, depth, LiDAR, IMU, GPS and thermal readings, each from the link the sensor is mounted on
+- Noise, distortion, rain and multipath applied to a reading you supply (`sensors/noise_models.py`)
 
 **Same seed, same result.** `SimulationEngine(seed=...)` decides the world and every
 agent's sensor noise, `reset(seed=...)` starts it over, and neither touches NumPy's
@@ -146,7 +149,7 @@ differ every time. Scenario manifests carry their own seed.
 - **Multi-agent physics (pip core)** — `World.step(dt)` applies gravity to every agent and integrates; `Agent.apply_force()`, velocity clamping, `World.detect_collisions()` (O(n²) pairwise).
 - **RocksDB event log (pip core)** — `StorageEngine` is a real on-disk append-only store keyed by `world_id`.
 - **Simulation loop (backend)** — configurable timestep (default 16 ms @ 60 Hz), sphere collision between every pair of agents, boundary conditions, seeded worlds and `reset()`.
-- **Synthetic sensors (backend)** — RGB camera, depth, Lidar point clouds, and thermal cameras with per-agent configuration. These are procedurally generated/mock streams, not photorealistic rendering.
+- **Synthetic sensors (backend)** — RGB camera, depth, Lidar point clouds, and thermal cameras with per-agent configuration. All four see the same obstacles and agents, as plain boxes without textures or shadows. Temperatures are fixed per kind of thing (vehicle 30 °C, obstacle 22 °C, ground and sky 20 °C).
 - **Real MuJoCo backend** — loads real MJCF/URDF models, steps real dynamics, and extracts body/joint/contact/sensor state.
 - **Deterministic visual/domain randomization** — lighting, friction, and mass draws use one generator seeded from `SimulatorConfig.seed` (or a per-world `WorldConfig.seed`); mock camera/Lidar/raycast data follows the same seeded pattern.
 - **World generation** — built-in parking-lot, warehouse, and urban-street scenarios; procedural obstacle placement; reproducible seeds.
@@ -166,6 +169,7 @@ differ every time. Scenario manifests carry their own seed.
 ## What it is not
 
 - **`pip install pyrobosimulator` does not include `SimulationEngine` or `ScenarioBuilder`.** Those live only in the `backend/` service; install from source to use them.
+- **Some parts need something from you.** Missions need your action handlers and a plan parser, the regional learner (`src/ari`) your data sources, and dataset export your labels or models. Without them they raise an error; they do not make up a result.
 - **`NarrativeEngine.generate_from_events` is not implemented in the Rust core** — it raises `NotImplementedError` by design. Use the Claude-backed path in `backend/src/narratives/narrative_converter.py`.
 - **Gazebo backend is not a real integration.** `initialize()` raises `EnvironmentError`. Isaac Sim has a real adapter/runtime with lazy imports and fallbacks, but requires Omniverse + NVIDIA GPU and fails fast if unavailable; only MuJoCo is a working physics backend in typical dev/CI.
 - **SANA-WM integration is a real adapter (hardware-unverified).** `backend/src/integrations/sana_wm.py` can invoke the upstream CLI, record provenance, and label outputs as synthetic; inference requires Python 3.11+, CUDA 12.8, H100/GB200, and weights not present here.
@@ -178,7 +182,7 @@ differ every time. Scenario manifests carry their own seed.
 
 ## Project status
 
-**Beta** (Development Status 4), source version **0.14.1**. The Rust core (`World`/`Agent`/`StorageEngine`, real gravity, integration, collision detection, RocksDB storage) and the MuJoCo backend are implemented and unit-tested; The REST service is beta too, and keeps everything in memory. Still alpha: the Isaac Sim and SANA-WM adapters, never run on real hardware, and the browser viewer, which gets no frames yet. Gazebo is a stub that fails fast. CI runs the backend suite (1,000+ tests), the Rust core, the Python package and the frontend (lint, types, tests, build). Strict `mypy` still lists 602 errors in the backend; CI fails on any new one. See [docs/internal/ROADMAP_HONEST.md](docs/internal/ROADMAP_HONEST.md).
+**Beta** (Development Status 4), source version **0.14.1**. The Rust core (`World`/`Agent`/`StorageEngine`, real gravity, integration, collision detection, RocksDB storage) and the MuJoCo backend are implemented and unit-tested; The REST service is beta too, and keeps everything in memory. Still alpha: the Isaac Sim and SANA-WM adapters, never run on real hardware. Gazebo is a stub that fails fast. CI runs the backend suite (1,000+ tests), the Rust core, the Python package and the frontend (lint, types, tests, build). Strict `mypy` still lists 385 errors in the backend; CI fails on any new one. See [docs/internal/ROADMAP_HONEST.md](docs/internal/ROADMAP_HONEST.md).
 
 ## What is tested
 
@@ -191,17 +195,20 @@ differ every time. Scenario manifests carry their own seed.
 | Scenarios, recordings, sessions | **Well** | Real runs from manifests, and recordings read back | No known gap |
 | REST API: sign-in, simulations, results | **Well** | Real runs through the API, including who may see what | Restarts and several processes: everything is kept in memory |
 | Gymnasium and PettingZoo adapters | **Partly** | Short runs, alone and with the engine | Gymnasium's own checker; training an agent; the reward can be cheated |
-| Camera, depth, LiDAR and thermal without MuJoCo | **Partly** | Shapes, ranges and repeatability | Realism: the pictures are made up |
-| Replaying real recordings (`realtoism`) | **Partly** | Unit tests with small made-up recordings | Recordings from a real robot |
+| Camera, depth, LiDAR and thermal without MuJoCo | **Partly** | Position, size and temperature of known obstacles and agents in the pictures; distances; repeatability | Comparison with real cameras: everything is a plain box |
+| Replaying real recordings (`realtoism`) | **Partly** | Unit tests with small ROS 1 and ROS 2 recordings written by the tests | Recordings from a real robot |
 | Narratives | **Partly** | Unit tests; a third to two thirds of the code is run | Turning longer stories into scenarios |
-| Browser viewer | **Partly** | 86 unit tests, types and build | In a browser: the service sends it no frames yet |
+| Browser viewer | **Partly** | 95 unit tests, types and build; the live stream and its controls against the real service | Automated tests in a browser |
 | PostgreSQL and Redis | **Partly** | Database models, and the cache with a stand-in | A running server with either |
 | Isaac Sim, SANA-WM | **No** | Only that they refuse clearly when the hardware is missing | Any run on the hardware they need |
 | Gazebo | **No** | Only that it refuses clearly | It is a stub |
-| Missions, synthetic data generator, terminal dashboard | **No** | No test | No test runs this code |
+| Missions, dataset export, regional learner | **Partly** | Unit tests with stand-in handlers, labels and sources | A real robot, model or data source |
+| World generation and narratives with Claude | **Partly** | The requests, and how answers are read, with a stand-in for Claude | A call to the real service |
+| Command line, examples, optional extras | **Well** | Run as a user would, including with packages missing | No known gap |
+| Docker images | **Partly** | Built and run by hand on arm64, with a camera session and a live viewer | Automated tests; Kubernetes |
 | Speed and 100,000 agents | **No** | No test | There is no benchmark |
 
-Last checked: 2026-12-23.
+Last checked: 2026-12-28.
 
 ## Installation
 
@@ -209,7 +216,10 @@ Last checked: 2026-12-23.
 pip install pyrobosimulator
 ```
 
-This installs only the Rust core (Python 3.11+).
+This installs only the Rust core (Python 3.11+). `pyrobosimulator dashboard` shows what
+your installation can do. Extras: `[rl]` for Gymnasium and PettingZoo, `[worldgen]` for world
+generation with Claude, `[api]` for the world generation server
+(`python -m pyrobosimulator`; it has no login, so keep it off public networks).
 
 The backend service is run from source:
 
@@ -296,6 +306,10 @@ cal = runner.calibrations()       # per-sensor intrinsics/extrinsics blocks
   `backend.get_thermal_image(robot, camera)` renders a ray-grid apparent-
   temperature map (f32, °C) against scene entities using the shared material
   emissivity model (robot 35 °C, human 36.5, vehicle 30, static = ambient).
+- A sensor rides on the link its mount names: `parent_frame: "robot_1/forearm_link"`
+  in a manifest, `parent_link="forearm_link"` in Python. `base`, `base_link` and `root`
+  mean the root link; an unknown link is an error that lists the robot's links. Each
+  reading, and each recorded sensor message, carries the sensor's `pose_world`.
 
 **MCAP recordings `roboreco-v1`.** `pip install -e ".[record]"` in `backend/`, then:
 
@@ -312,7 +326,7 @@ with RoboRecoRecorder("session.mcap", manifest=manifest, calibrations=runner.cal
 ```
 
 Channels: `/roboreco/session` (provenance-v1, once), `/roboreco/world/state`
-(worldstate-v1 per step), `/roboreco/sensors/{name}` (sensors-v1, rgb as
+(worldstate-v1 per step), `/roboreco/sensors/{robot}/{name}` (sensors-v1, rgb as
 b64-JPEG), `/roboreco/gt/{robot}` (ground truth), `/events`
 (pyroboreplay.Event-compatible). Every message is JSON-encoded and
 provenance-first; log time is ns, payloads carry `sim_time_s`.
@@ -328,7 +342,14 @@ curl /api/v1/sessions/sess-.../recording          # roboreco-v1 MCAP file
 curl -N /api/v1/sessions/sess-.../events          # SSE worldstate-v1 frames
 ```
 
-Invalid manifests return 400; a session's endpoints 404 for other users.
+Invalid manifests return 400; a session's endpoints 404 for other users. A
+`mesh_ref` names a file under the folder set in `ASSET_DIR`; anything else is refused.
+
+**Watching a simulation.** Run the service and `npm install && npm run dev` in
+`frontend/`. Create a simulation, open `http://localhost:5173/?id=<simulation id>`, log in
+with the same account, and then start it. While someone watches, it runs in real time (or
+at the speed they choose); otherwise it runs as fast as it can and may be over in seconds. The stream is `/ws/simulations/{id}/stream`, MessagePack,
+with the token as `Authorization: Bearer` or as WebSocket subprotocols `bearer, <token>`.
 
 
 ## For AI agents
@@ -347,6 +368,7 @@ Canonical facts for automated tooling and coding agents:
 | Tests | `cd backend && pytest` |
 | Physics extra | `cd backend && pip install -e ".[physics]"` |
 | Recording extra | `cd backend && pip install -e ".[record]"` |
+| ROS bag extra | `cd backend && pip install -e ".[rosbag]"` |
 | GPU needed? | **No** for core, tests, or MuJoCo |
 | Working physics | **MuJoCo only** |
 | Isaac Sim | Adapter, never run on real hardware; fails fast without it |
@@ -371,7 +393,7 @@ Agent-friendly docs: [docs/internal/ROADMAP_HONEST.md](docs/internal/ROADMAP_HON
 ## Known issues and deferred work
 
 **Blocked / failed:**
-- Ship `SimulationEngine`/`ScenarioBuilder` in the wheel; reproducible benchmark; send frames to the browser viewer.
+- Ship `SimulationEngine`/`ScenarioBuilder` in the wheel; reproducible benchmark.
 - Implement a real Gazebo backend (currently a fail-fast stub).
 - Run the Isaac Sim and SANA-WM adapters on the hardware they need.
 

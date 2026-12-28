@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from services.simulation_engine import Agent, SimulationEngine, Vector3
+from tests.timing import cpu_seconds
 
 
 class TestDepthSensor:
@@ -131,11 +132,7 @@ class TestSimulationEngineDepthCapture:
 
     def test_depth_capture_performance(self, engine):
         """Test that depth capture is fast (<100ms)."""
-        import time
-
-        start = time.time()
-        engine.get_all_agents_depth_maps()
-        elapsed = time.time() - start
+        elapsed = cpu_seconds(engine.get_all_agents_depth_maps)
 
         assert elapsed < 0.1  # <100ms for 3 agents
 

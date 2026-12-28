@@ -1,9 +1,15 @@
-"""World generation using Claude Sonnet 5 with extended thinking."""
+"""World generation using Claude."""
 
 import json
 import logging
 from typing import Optional
-from anthropic import Anthropic, APIError
+
+try:
+    from anthropic import Anthropic, APIError
+except ImportError as exc:
+    raise ImportError(
+        "World generation needs extra packages: pip install 'pyrobosimulator[worldgen]'"
+    ) from exc
 
 from .schemas import WorldSpec
 
@@ -16,19 +22,19 @@ class WorldGenerator:
     def __init__(
         self,
         api_key: Optional[str] = None,
-        model: str = "claude-3-5-sonnet-20241022",
-        budget_tokens: int = 10000,
+        model: str = "claude-sonnet-5-6",
+        effort: str = "high",
     ):
         """Initialize world generator.
 
         Args:
             api_key: Anthropic API key (uses env var if not provided)
             model: Claude model ID to use
-            budget_tokens: Extended thinking budget tokens
+            effort: How much the model thinks: low, medium, high, xhigh or max
         """
         self.client = Anthropic(api_key=api_key)
         self.model = model
-        self.budget_tokens = budget_tokens
+        self.effort = effort
 
     def generate(
         self,
@@ -50,21 +56,18 @@ class WorldGenerator:
         system_prompt = self._build_system_prompt(reference_spec)
 
         try:
-            response = self.client.messages.create(
+            # Streamed, because a large world takes longer than a plain request may
+            with self.client.messages.stream(
                 model=self.model,
-                max_tokens=16000,
-                thinking={
-                    "type": "enabled",
-                    "budget_tokens": self.budget_tokens,
-                },
+                max_tokens=64000,
+                output_config={"effort": self.effort},
                 system=system_prompt,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": prompt,
-                    }
-                ],
-            )
+                messages=[{"role": "user", "content": prompt}],
+            ) as stream:
+                response = stream.get_final_message()
+
+            if response.stop_reason in ("refusal", "max_tokens"):
+                raise ValueError(f"Claude stopped without a world: {response.stop_reason}")
 
             json_output = self._extract_json_from_response(response)
             spec_dict = json.loads(json_output)

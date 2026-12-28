@@ -262,3 +262,58 @@ def test_gt_records_carry_ground_truth(tmp_path, backend_cls):
         assert "position3d" in gr["data"]
         assert "quaternion_xyzw" in gr["data"]
         assert gr["data"]["bbox2d"] is not None
+
+
+def test_every_sensor_type_round_trips(tmp_path, backend_cls):
+    """What is recorded decodes to what the sensor reads."""
+    import base64
+
+    import numpy as np
+
+    data = _manifest().to_dict()
+    robot = next(e for e in data["entities"] if e["entity_type"] == "robot")
+    robot["sensors"] = [
+        {
+            "sensor_id": kind,
+            "sensor_type": kind,
+            "rate_hz": 100.0,
+            "frame_id": f"robot_1/base/{kind}",
+            "calibration": {"width": 32, "height": 24, "fov": 70.0},
+        }
+        for kind in ("depth", "lidar", "thermal", "imu", "gps")
+    ]
+    manifest = ScenarioManifest.model_validate(data)
+    r = _runner(manifest, backend_cls)
+    r._backend.enable_rendering()
+    r.step(5)
+    # A twin gives the same noise draws without disturbing the recorded run.
+    twin = _runner(manifest, backend_cls)
+    twin._backend.enable_rendering()
+    twin.step(5)
+    live = {k: twin._backend.get_sensor_data("robot_1", k).raw_data
+            for k in ("depth", "lidar", "thermal", "imu", "gps")}  # fmt: skip
+
+    path = tmp_path / "all.mcap"
+    with RoboRecoRecorder(path, manifest=manifest, calibrations=r.calibrations()) as rec:
+        rec.record_session()
+        r.record_step(rec)
+    got = {
+        m["topic"].rsplit("/", 1)[-1]: m["data"]["data"]
+        for m in _records(path)
+        if m["topic"].startswith("/roboreco/sensors/")
+    }
+    assert set(got) == set(live)
+
+    def pixels(block):
+        raw = np.frombuffer(base64.b64decode(block["data"]), dtype="<f4")
+        return raw.reshape(block["height"], block["width"])
+
+    assert "rgb" not in got["depth"]
+    np.testing.assert_array_equal(pixels(got["depth"]["depth"]), live["depth"]["depth"])
+    np.testing.assert_array_equal(pixels(got["thermal"]["thermal"]), live["thermal"]["image"])
+    ranges = [np.inf if d is None else d for d in got["lidar"]["ranges"]]
+    np.testing.assert_allclose(ranges, live["lidar"]["ranges"])
+    assert len(got["lidar"]["points"]) == int(np.isfinite(live["lidar"]["ranges"]).sum())
+    assert got["imu"]["accel"] == pytest.approx(live["imu"]["accel"])
+    assert got["imu"]["gyro"] == pytest.approx(live["imu"]["gyro"])
+    assert got["gps"]["lat"] == live["gps"]["lat"] and got["gps"]["lon"] == live["gps"]["lon"]

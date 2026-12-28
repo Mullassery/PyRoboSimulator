@@ -7,8 +7,13 @@ from pathlib import Path
 from typing import Optional, Dict, Any
 from datetime import datetime
 
-from fastapi import FastAPI, HTTPException, BackgroundTasks
-from pydantic import BaseModel, Field
+try:
+    from fastapi import FastAPI, HTTPException, BackgroundTasks
+    from pydantic import BaseModel, Field
+except ImportError as exc:
+    raise ImportError(
+        "The API server needs extra packages: pip install 'pyrobosimulator[api]'"
+    ) from exc
 
 from .schemas import WorldSpec
 from .world_gen import WorldGenerator
@@ -31,7 +36,12 @@ class GenerateWorldRequest(BaseModel):
 class LoadWorldRequest(BaseModel):
     """Request to load a world spec."""
     spec: WorldSpec
-    world_id: Optional[str] = Field(None, description="Unique identifier for this world")
+    # Names a folder on the server, so it must not contain a path
+    world_id: Optional[str] = Field(
+        None,
+        description="Unique identifier for this world",
+        pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$",
+    )
 
 
 class GenerateWorldResponse(BaseModel):
@@ -73,7 +83,7 @@ def create_app() -> FastAPI:
     def generate_world(request: GenerateWorldRequest) -> GenerateWorldResponse:
         """Generate world specification from NLP prompt.
 
-        This endpoint uses Claude Sonnet 5 with extended thinking to create
+        This endpoint uses Claude to create
         a complete world specification (lighting, materials, objects, weather, etc.)
         from a natural language description.
         """
@@ -91,7 +101,7 @@ def create_app() -> FastAPI:
 
             spec = world_gen.generate(request.prompt, reference_spec)
 
-            world_id = spec.metadata.get("world_id") or datetime.now().isoformat()
+            world_id = datetime.now().isoformat()
             spec.metadata["world_id"] = world_id
             _loaded_worlds[world_id] = spec
 
@@ -101,6 +111,8 @@ def create_app() -> FastAPI:
                 generated_at=datetime.now().isoformat(),
             )
 
+        except HTTPException:
+            raise
         except ValueError as e:
             logger.error(f"Generation failed: {e}")
             raise HTTPException(status_code=400, detail=str(e))

@@ -50,14 +50,19 @@ def test_relationship_with_someone_new():
 
 
 def test_traffic_lights_learned_from_the_map_are_kept():
-    from src.ari.ari_orchestrator import ARIConfig, ARIOrchestrator
+    from src.ari import ARIConfig, ARIDiscoveryEngine, ARIOrchestrator, DiscoverySource
 
-    learner = ARIOrchestrator(ARIConfig(enable_youtube_learning=False))
+    config = ARIConfig(
+        enable_youtube_learning=False,
+        enable_elevation_learning=False,
+        enable_weather_learning=False,
+        enable_traffic_learning=False,
+    )
+    osm = {"infrastructure": {"traffic_signals": 25}}
+    engine = ARIDiscoveryEngine({DiscoverySource.OPENSTREETMAP: lambda *_: osm})
+    learner = ARIOrchestrator(config, discovery_engine=engine)
     knowledge = learner.learn_region("Shibuya", "Japan", (35.66, 139.7))
-    source = learner._discovery_engine.discover_openstreetmap_data("Shibuya", "Japan", (0, 0))
-    expected = min(source["infrastructure"]["traffic_signals"] / 100.0, 1.0)
-    assert expected > 0
-    assert knowledge.infrastructure.traffic_lights == pytest.approx(expected)
+    assert knowledge.infrastructure.traffic_lights == pytest.approx(0.25)
 
 
 def test_narrative_context_starts_out_not_started():

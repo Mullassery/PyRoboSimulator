@@ -171,3 +171,38 @@ async def test_session_recording_carries_gt_channels(client, auth_headers, tmp_p
         "/roboreco/gt/robot_1",
         "/roboreco/gt/target_box",
     } <= topics
+
+
+def _mesh_manifest(mesh_ref):
+    data = yaml.safe_load(MANIFEST_YAML)
+    data["entities"][1]["collision"] = {"kind": "mesh", "mesh_ref": mesh_ref}
+    return {"manifest_yaml": yaml.safe_dump(data), "steps": 5}
+
+
+async def test_mesh_files_come_from_the_asset_folder_only(
+    client, auth_headers, tmp_path, monkeypatch
+):
+    mjcf = '<mujoco><worldbody><body name="b"><geom size="0.2"/></body></worldbody></mujoco>'
+    assets = tmp_path / "assets"
+    (assets / "props").mkdir(parents=True)
+    (assets / "props" / "ball.xml").write_text(mjcf)
+    outside = tmp_path / "secret.xml"
+    outside.write_text(mjcf)
+    (assets / "link.xml").symlink_to(outside)
+    good = _mesh_manifest("props/ball.xml")
+
+    monkeypatch.delenv("ASSET_DIR", raising=False)
+    resp = await client.post("/api/v1/sessions", json=good, headers=auth_headers)
+    assert resp.status_code == 400 and "ASSET_DIR" in resp.json()["detail"]
+
+    monkeypatch.setenv("ASSET_DIR", str(assets))
+    for ref in (str(outside), "../secret.xml", "link.xml", "props", "nope.xml", "a\0b"):
+        resp = await client.post("/api/v1/sessions", json=_mesh_manifest(ref), headers=auth_headers)
+        assert resp.status_code == 400, ref
+        # the same answer whether or not the file exists
+        assert resp.json()["detail"] == f"entity target_box: no asset {ref!r}"
+
+    resp = await client.post("/api/v1/sessions", json=good, headers=auth_headers)
+    assert resp.status_code == 201
+    result = await _wait_terminal(client, resp.json()["id"], auth_headers)
+    assert result["status"] == "completed", result

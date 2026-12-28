@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 
 from anthropic import Anthropic
 
+from src.narratives.claude_client import DEFAULT_MODEL, ask, parse_json
 from src.narratives.narrative_definitions import (
     AgentRole,
     Narrative,
@@ -35,14 +36,15 @@ class NarrativeConverter:
     - Constraints (rules and safety requirements)
     """
 
-    def __init__(self, api_key: Optional[str] = None):
+    def __init__(self, api_key: Optional[str] = None, model: str = DEFAULT_MODEL):
         """Initialize converter.
 
         Args:
             api_key: Anthropic API key (uses ANTHROPIC_API_KEY if not provided)
+            model: Claude model ID
         """
         self._client = Anthropic(api_key=api_key)
-        self._model = "claude-3-5-sonnet-20241022"
+        self._model = model
 
     def parse_narrative(self, narrative_text: str) -> Narrative:
         """Parse NL narrative description into Narrative object.
@@ -120,13 +122,11 @@ Extract and return JSON with:
 
 Return only valid JSON."""
 
-        response = self._client.messages.create(
-            model=self._model, max_tokens=500, messages=[{"role": "user", "content": prompt}]
-        )
+        answer = ask(self._client, self._model, prompt)
 
         try:
-            return json.loads(response.content[0].text)
-        except (json.JSONDecodeError, IndexError) as e:
+            return parse_json(answer)
+        except json.JSONDecodeError as e:
             logger.warning(f"Failed to parse metadata: {e}")
             return {
                 "title": "Parsed Narrative",
@@ -157,12 +157,10 @@ For each entity, return JSON array with:
 
 Return only valid JSON array."""
 
-        response = self._client.messages.create(
-            model=self._model, max_tokens=2000, messages=[{"role": "user", "content": prompt}]
-        )
+        answer = ask(self._client, self._model, prompt)
 
         try:
-            data = json.loads(response.content[0].text)
+            data = parse_json(answer)
             entities = []
 
             for item in data:
@@ -202,12 +200,10 @@ For each goal, return JSON array with:
 
 Return only valid JSON array."""
 
-        response = self._client.messages.create(
-            model=self._model, max_tokens=1500, messages=[{"role": "user", "content": prompt}]
-        )
+        answer = ask(self._client, self._model, prompt)
 
         try:
-            data = json.loads(response.content[0].text)
+            data = parse_json(answer)
             goals = []
 
             for item in data:
@@ -265,12 +261,10 @@ Return JSON object:
   ]
 }}"""
 
-        response = self._client.messages.create(
-            model=self._model, max_tokens=3000, messages=[{"role": "user", "content": prompt}]
-        )
+        answer = ask(self._client, self._model, prompt)
 
         try:
-            data = json.loads(response.content[0].text)
+            data = parse_json(answer)
             sequences = []
 
             for seq_data in data.get("sequences", []):
@@ -319,12 +313,10 @@ For each constraint, return JSON array with:
 
 Return only valid JSON array."""
 
-        response = self._client.messages.create(
-            model=self._model, max_tokens=1000, messages=[{"role": "user", "content": prompt}]
-        )
+        answer = ask(self._client, self._model, prompt)
 
         try:
-            data = json.loads(response.content[0].text)
+            data = parse_json(answer)
             constraints = []
 
             for item in data:
