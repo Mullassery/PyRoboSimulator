@@ -36,7 +36,7 @@ from src.models.manifest import ScenarioManifest
 
 # Package version stamped into provenance-v1 ``producer.version``; kept equal
 # to the root pyproject version by tests/test_recording_handoff.py.
-PRODUCER_VERSION = "0.14.1"
+PRODUCER_VERSION = "0.15.0"
 
 _SAMPLE_JPEG = {
     "data": "",
