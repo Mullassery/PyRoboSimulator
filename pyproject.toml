@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "pyrobosimulator"
-version = "0.14.1"
+version = "0.15.0"
 description = "AI-native world simulation engine: narratives, robotics, agents, ROS 2"
 readme = "README.md"
 requires-python = ">=3.11"
