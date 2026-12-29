@@ -51,6 +51,11 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 
+def _not_implemented(method: str) -> NotImplementedError:
+    """Zeros or an empty list would look like a real reading, so fail instead."""
+    return NotImplementedError(f"IsaacSimBackend.{method}() is not implemented; use MuJoCoBackend")
+
+
 class IsaacSimBackend(SimulatorBackend):
     """NVIDIA Isaac Sim backend implementation.
 
@@ -157,7 +162,7 @@ class IsaacSimBackend(SimulatorBackend):
 
     def save_world(self, world_id: str, output_path: str) -> None:
         """Save world to USD file."""
-        logger.info(f"Saving world {world_id} to {output_path}")
+        raise _not_implemented("save_world")
 
     def get_world_info(self, world_id: str) -> Dict[str, Any]:
         """Get world metadata."""
@@ -255,21 +260,7 @@ class IsaacSimBackend(SimulatorBackend):
         2. Get joint positions/velocities
         3. Get link poses and velocities
         """
-        if robot_name not in self._robots:
-            raise KeyError(f"Robot not found: {robot_name}")
-
-        # Mock state
-        return RobotState(
-            robot_name=robot_name,
-            position=(0.0, 0.0, 0.0),
-            rotation=(0.0, 0.0, 0.0, 1.0),
-            linear_velocity=(0.0, 0.0, 0.0),
-            angular_velocity=(0.0, 0.0, 0.0),
-            joint_positions={},
-            joint_velocities={},
-            joint_forces={},
-            timestamp=0.0,
-        )
+        raise _not_implemented("get_robot_state")
 
     def set_robot_pose(
         self,
@@ -278,7 +269,7 @@ class IsaacSimBackend(SimulatorBackend):
         rotation: Tuple[float, float, float, float],
     ) -> None:
         """Set robot pose via kinematics."""
-        logger.info(f"Set pose for {robot_name}: {position}")
+        raise _not_implemented("set_robot_pose")
 
     def set_joint_target(
         self,
@@ -289,13 +280,15 @@ class IsaacSimBackend(SimulatorBackend):
         force: float = 1000.0,
     ) -> None:
         """Set joint target (position control)."""
+        raise _not_implemented("set_joint_target")
 
     def apply_joint_force(self, robot_name: str, joint_name: str, force: float) -> None:
         """Apply force to joint."""
+        raise _not_implemented("apply_joint_force")
 
     def get_joint_state(self, robot_name: str, joint_name: str) -> Dict[str, float]:
         """Get joint state."""
-        return {"position": 0.0, "velocity": 0.0, "force": 0.0}
+        raise _not_implemented("get_joint_state")
 
     # ==================== OBJECT MANAGEMENT ====================
 
@@ -321,17 +314,7 @@ class IsaacSimBackend(SimulatorBackend):
 
     def get_object_state(self, object_name: str) -> ObjectState:
         """Get object state."""
-        if object_name not in self._objects:
-            raise KeyError(f"Object not found: {object_name}")
-
-        return ObjectState(
-            object_name=object_name,
-            position=(0.0, 0.0, 0.0),
-            rotation=(0.0, 0.0, 0.0, 1.0),
-            linear_velocity=(0.0, 0.0, 0.0),
-            angular_velocity=(0.0, 0.0, 0.0),
-            timestamp=0.0,
-        )
+        raise _not_implemented("get_object_state")
 
     def set_object_pose(
         self,
@@ -340,6 +323,7 @@ class IsaacSimBackend(SimulatorBackend):
         rotation: Tuple[float, float, float, float],
     ) -> None:
         """Set object pose."""
+        raise _not_implemented("set_object_pose")
 
     # ==================== SENSOR MANAGEMENT ====================
 
@@ -362,19 +346,7 @@ class IsaacSimBackend(SimulatorBackend):
 
     def get_sensor_data(self, robot_name: str, sensor_name: str) -> SensorData:
         """Get sensor data from Isaac Sim."""
-        sensor_id = f"{robot_name}_{sensor_name}"
-
-        if sensor_id not in self._sensors:
-            raise KeyError(f"Sensor not found: {sensor_id}")
-
-        config = self._sensors[sensor_id]["config"]
-
-        return SensorData(
-            sensor_name=sensor_id,
-            sensor_type=config.sensor_type,
-            timestamp=0.0,
-            raw_data=b"",
-        )
+        raise _not_implemented("get_sensor_data")
 
     def get_camera_image(
         self,
@@ -384,35 +356,21 @@ class IsaacSimBackend(SimulatorBackend):
         include_segmentation: bool = False,
     ) -> Dict[str, Any]:
         """Get camera image from Isaac Sim rendering."""
-        # In real implementation: query camera sensors and RTX rendering
-        return {
-            "rgb": None,
-            "depth": None if not include_depth else None,
-            "segmentation": None if not include_segmentation else None,
-        }
+        raise _not_implemented("get_camera_image")
 
     def get_lidar_scan(self, robot_name: str, lidar_name: str) -> Dict[str, Any]:
         """Get Lidar point cloud."""
-        return {
-            "points": None,
-            "intensities": None,
-            "timestamps": None,
-            "num_points": 0,
-        }
+        raise _not_implemented("get_lidar_scan")
 
     def get_imu_data(self, robot_name: str, imu_name: str) -> Dict[str, Any]:
         """Get IMU measurements."""
-        return {
-            "accel": (0.0, 0.0, -9.81),
-            "gyro": (0.0, 0.0, 0.0),
-            "quat": (0.0, 0.0, 0.0, 1.0),
-            "timestamp": 0.0,
-        }
+        raise _not_implemented("get_imu_data")
 
     # ==================== PHYSICS ====================
 
     def set_gravity(self, gravity: Tuple[float, float, float]) -> None:
         """Set gravity in PhysX."""
+        raise _not_implemented("set_gravity")
 
     def get_gravity(self) -> Tuple[float, float, float]:
         """Get gravity."""
@@ -420,10 +378,11 @@ class IsaacSimBackend(SimulatorBackend):
 
     def set_timestep(self, timestep_ms: float) -> None:
         """Set simulation timestep."""
+        raise _not_implemented("set_timestep")
 
     def get_contacts(self) -> List[ContactInfo]:
         """Get contact information."""
-        return []
+        raise _not_implemented("get_contacts")
 
     def raycast(
         self,
@@ -432,7 +391,7 @@ class IsaacSimBackend(SimulatorBackend):
         max_distance: float = 1000.0,
     ) -> Optional[Dict[str, Any]]:
         """Physics raycast."""
-        return None
+        raise _not_implemented("raycast")
 
     # ==================== SIMULATION ====================
 
@@ -445,12 +404,7 @@ class IsaacSimBackend(SimulatorBackend):
 
         timestep_ms = self._config.timestep_ms if self._config else 1.0
         for _ in range(num_steps):
-            try:
-                self._runtime.step(render=not self._config.headless_mode if self._config else True)
-            except NotImplementedError:
-                # Runtime present but does not implement stepping yet; count steps
-                # without fabricating world state.
-                pass
+            self._runtime.step(render=not self._config.headless_mode if self._config else True)
             self._step_count += 1
 
         return SimulationStep(
@@ -513,7 +467,7 @@ class IsaacSimBackend(SimulatorBackend):
 
     def render_frame(self) -> Optional[bytes]:
         """Render frame."""
-        return None
+        raise _not_implemented("render_frame")
 
     # ==================== DOMAIN RANDOMIZATION ====================
 
@@ -523,12 +477,15 @@ class IsaacSimBackend(SimulatorBackend):
         color_range: Optional[Tuple[Tuple[float, float, float], Tuple[float, float, float]]] = None,
     ) -> None:
         """Randomize lighting."""
+        raise _not_implemented("randomize_lighting")
 
     def randomize_friction(self, object_name: str, friction_range: Tuple[float, float]) -> None:
         """Randomize friction."""
+        raise _not_implemented("randomize_friction")
 
     def randomize_mass(self, object_name: str, mass_range: Tuple[float, float]) -> None:
         """Randomize mass."""
+        raise _not_implemented("randomize_mass")
 
     # ==================== INFO ====================
 

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Isaac Sim and Gazebo backends returned zeros for robot, object and sensor readings
+  and ignored some commands. Those methods now raise `NotImplementedError`, and a failed
+  runtime step is no longer counted as a step.
 - MuJoCo: free robots are no longer held in place, joints reach their targets and keep
   them when something is spawned, and models with their own actuators, unnamed joints or
   soft bodies load. Camera field of view, LiDAR, IMU, GPS and raycasts are right, and boxes

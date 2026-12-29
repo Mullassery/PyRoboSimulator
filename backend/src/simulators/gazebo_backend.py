@@ -7,7 +7,6 @@ EnvironmentError.
 """
 
 import logging
-import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.integrations.gazebo_runtime import GazeboRuntime
@@ -26,6 +25,11 @@ from src.simulators.backend_interface import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _not_implemented(method: str) -> NotImplementedError:
+    """Zeros or an empty list would look like a real reading, so fail instead."""
+    return NotImplementedError(f"GazeboBackend.{method}() is not implemented; use MuJoCoBackend")
 
 
 class GazeboBackend(SimulatorBackend):
@@ -140,20 +144,7 @@ class GazeboBackend(SimulatorBackend):
             r["joint_forces"].clear()
 
     def get_robot_state(self, robot_name: str) -> RobotState:
-        if robot_name not in self._robots:
-            raise KeyError(f"Robot not found: {robot_name}")
-        r = self._robots[robot_name]
-        return RobotState(
-            robot_name=robot_name,
-            position=r.get("position", (0.0, 0.0, 0.0)),
-            rotation=r.get("rotation", (0.0, 0.0, 0.0, 1.0)),
-            linear_velocity=r.get("linear_velocity", (0.0, 0.0, 0.0)),
-            angular_velocity=r.get("angular_velocity", (0.0, 0.0, 0.0)),
-            joint_positions=dict(r.get("joint_positions", {})),
-            joint_velocities=dict(r.get("joint_velocities", {})),
-            joint_forces=dict(r.get("joint_forces", {})),
-            timestamp=time.time(),
-        )
+        raise _not_implemented("get_robot_state")
 
     def set_robot_pose(
         self,
@@ -215,17 +206,7 @@ class GazeboBackend(SimulatorBackend):
             del self._objects[object_name]
 
     def get_object_state(self, object_name: str) -> ObjectState:
-        if object_name not in self._objects:
-            raise KeyError(f"Object not found: {object_name}")
-        obj = self._objects[object_name]
-        return ObjectState(
-            object_name=object_name,
-            position=obj.get("position", (0.0, 0.0, 0.0)),
-            rotation=obj.get("rotation", (0.0, 0.0, 0.0, 1.0)),
-            linear_velocity=(0.0, 0.0, 0.0),
-            angular_velocity=(0.0, 0.0, 0.0),
-            timestamp=time.time(),
-        )
+        raise _not_implemented("get_object_state")
 
     def set_object_pose(
         self,
@@ -248,15 +229,7 @@ class GazeboBackend(SimulatorBackend):
             del self._sensors[sensor_id]
 
     def get_sensor_data(self, robot_name: str, sensor_name: str) -> SensorData:
-        sensor_id = f"{robot_name}_{sensor_name}"
-        if sensor_id not in self._sensors:
-            raise KeyError(f"Sensor not found: {sensor_id}")
-        return SensorData(
-            sensor_name=sensor_id,
-            sensor_type=self._sensors[sensor_id]["config"].sensor_type,
-            timestamp=0.0,
-            raw_data=b"",
-        )
+        raise _not_implemented("get_sensor_data")
 
     def get_camera_image(
         self,
@@ -265,13 +238,13 @@ class GazeboBackend(SimulatorBackend):
         include_depth: bool = False,
         include_segmentation: bool = False,
     ) -> Dict[str, Any]:
-        return {"rgb": None}
+        raise _not_implemented("get_camera_image")
 
     def get_lidar_scan(self, robot_name: str, lidar_name: str) -> Dict[str, Any]:
-        return {"points": None, "num_points": 0}
+        raise _not_implemented("get_lidar_scan")
 
     def get_imu_data(self, robot_name: str, imu_name: str) -> Dict[str, Any]:
-        return {"accel": (0.0, 0.0, -9.81), "gyro": (0.0, 0.0, 0.0), "quat": (0.0, 0.0, 0.0, 1.0)}
+        raise _not_implemented("get_imu_data")
 
     def set_gravity(self, gravity: Tuple[float, float, float]) -> None:
         self._gravity = gravity
@@ -283,7 +256,7 @@ class GazeboBackend(SimulatorBackend):
         self._timestep_ms = timestep_ms
 
     def get_contacts(self) -> List[ContactInfo]:
-        return []
+        raise _not_implemented("get_contacts")
 
     def raycast(
         self,
@@ -291,7 +264,7 @@ class GazeboBackend(SimulatorBackend):
         direction: Tuple[float, float, float],
         max_distance: float = 1000.0,
     ) -> Optional[Dict[str, Any]]:
-        return None
+        raise _not_implemented("raycast")
 
     def step(self, num_steps: int = 1) -> SimulationStep:
         if not self._initialized:
@@ -299,19 +272,15 @@ class GazeboBackend(SimulatorBackend):
         if self._paused:
             raise RuntimeError("Cannot step while paused")
         for _ in range(num_steps):
-            try:
-                self._runtime.step()
-            except Exception:
-                logger.debug("Gazebo runtime step failed or not implemented")
+            self._runtime.step()
             self._step_count += 1
-        robot_states = {name: self.get_robot_state(name) for name in self._robots}
-        object_states = {name: self.get_object_state(name) for name in self._objects}
+        # Entity states cannot be read back yet, so none are reported.
         return SimulationStep(
             step_count=self._step_count,
             elapsed_time_sec=self._step_count * (getattr(self, "_timestep_ms", 1.0) / 1000.0),
             timestep_ms=getattr(self, "_timestep_ms", 1.0),
-            robot_states=robot_states,
-            object_states=object_states,
+            robot_states={},
+            object_states={},
             contacts=[],
             sensor_data={},
         )

@@ -135,7 +135,7 @@ bottom), not by reading old docs and trusting them.
    - `test_thermal_accuracy.py::TestThermalViewFactor::test_view_factor_center_brightest` --
      settled (December 2026): both the radial gradient and the material stripes
      were invented. Thermal images now show the world, and the tests check that.
-3. **`frontend/package.json`'s `lint` script is broken as written.**
+3. **FIXED: `npm run lint` works now** (ESLint 9 with `eslint.config.js`). At the time of this audit:
    `"lint": "eslint src --ext ts,tsx"` — `eslint` is not in `dependencies`
    or `devDependencies` (only `typescript`/`vite`/`vitest` are), and there
    is no `.eslintrc*` or `eslint.config.*` anywhere under `frontend/`.
@@ -195,14 +195,14 @@ bottom), not by reading old docs and trusting them.
 | `Cargo.lock` untracked | `.gitignore:3` (pre-fix) | Fixed this pass | See above |
 | mypy strict-mode backlog | `backend/` (58 files) | Real, unfixed | 546 errors, `continue-on-error: true` in CI |
 | 5 failing backend tests (28 fixed 2026-09-22) | `backend/tests/*` | Real, unfixed | See failure list above |
-| Broken frontend lint script | `frontend/package.json:11` | Real, unfixed | `eslint` not installed, no config |
+| Broken frontend lint script | `frontend/package.json:11` | Fixed | ESLint 9 and `eslint.config.js` added |
 | Unaudited frontend | `frontend/` (entire tree) | Real, unfixed | No CI, no verified test/build run |
 | CI path-scoped to backend only | `.github/workflows/ci-cd.yaml` `on.push.paths`/`on.pull_request.paths` | Real, unfixed | Rust/Python-bindings/frontend uncovered |
 | Speculative GCP/Slack deploy pipeline | `.github/workflows/ci-cd.yaml` `build`/`scan`/`deploy-staging`/`smoke-test` jobs | Real, unfixed | Needs maintainer decision, not a guess |
 | Fake staging URL | `.github/workflows/ci-cd.yaml` (smoke-test step, `https://api-staging.example.com`) | Real, unfixed | Never replaced with a real value |
 | Unbacked performance claims | `README.md` "Performance Benchmarks" table | Real, unfixed | No committed benchmark artifact |
 | `NarrativeEngine.generate_from_events` unimplemented | `pyrobosimulator-core/src/` (Rust core) | Documented, by design | Use `backend/src/narratives/narrative_converter.py` instead |
-| Gazebo/Isaac Sim backends are stubs past `initialize()` | `backend/src/simulators/gazebo_backend.py`, `isaac_sim_backend.py` | Documented, by design | Real integration blocked on infra access |
+| Gazebo/Isaac Sim backends are stubs past `initialize()` | `backend/src/simulators/gazebo_backend.py`, `isaac_sim_backend.py` | Documented, by design | Real integration blocked on infra access. Since 2026-12-27 unfinished methods raise `NotImplementedError` instead of returning zeros |
 
 ## Deliberately skipped in this pass, and why
 
