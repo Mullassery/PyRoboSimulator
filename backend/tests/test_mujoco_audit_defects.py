@@ -174,6 +174,40 @@ def test_camera_larger_than_default_buffer_renders():
     assert image["rgb"].shape == (720, 1280, 3)
 
 
+@pytest.mark.parametrize("distance, seen", [(5.0, True), (49.5, True), (50.5, False)])
+def test_depth_is_infinite_where_nothing_is_seen(tmp_path, distance, seen):
+    """A wall fills the left of the image; the far clipping plane is at 50 m."""
+    body = (
+        '<body name="base"><geom type="sphere" size=".01" pos="0 0 -1"/>'
+        f'<geom type="box" size="1 200 200" pos="{distance + 1} 200 0"/></body>'
+    )
+    extra = '<statistic extent="1"/><visual><map znear=".01" zfar="50"/></visual>'
+    backend = make()
+    spawn(backend, model=write_model(tmp_path, body, extra), position=(0, 0, 0))
+    backend._model.stat.extent = 1.0
+    backend._model.vis.map.zfar = 50.0
+    looks_along_x = (0.5, -0.5, -0.5, 0.5)
+    backend.attach_sensor(
+        "r",
+        CameraConfig(
+            "d", SensorType.DEPTH_CAMERA, "base", rotation=looks_along_x, width=64, height=48
+        ),
+    )
+    backend._model.stat.extent = 1.0
+    backend._model.vis.map.zfar = 50.0
+    backend.enable_rendering()
+    try:
+        depth = backend.get_sensor_data("r", "d").raw_data["depth"]
+    except RuntimeError as exc:
+        pytest.skip(f"cannot render here: {exc}")
+    assert depth.dtype == np.float32
+    assert np.isinf(depth[:, 33:]).all()
+    if seen:
+        assert depth[:, :31] == pytest.approx(distance, rel=0.01)
+    else:
+        assert np.isinf(depth[:, :31]).all()
+
+
 # ---------------- D3: sensor data that was dropped ----------------
 
 

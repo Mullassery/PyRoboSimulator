@@ -522,7 +522,8 @@ class SimulatorBackend(ABC):
             include_segmentation: Include semantic segmentation
 
         Returns:
-            Dictionary with 'rgb' (HxWx3 uint8), optional 'depth', 'segmentation'
+            Dictionary with 'rgb' (HxWx3 uint8), optional 'depth' (HxW metres,
+            infinite where nothing was seen), 'segmentation'
         """
 
     @abstractmethod

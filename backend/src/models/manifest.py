@@ -8,7 +8,7 @@ import hashlib
 import json
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing_extensions import Annotated
 
 SCHEMA_VERSION = "roboreco-manifest-v1"
@@ -20,7 +20,13 @@ CollisionKind = Literal["sphere", "box", "mesh"]
 VisualKind = Literal["color", "mesh"]
 
 
-class GeoOrigin(BaseModel):
+class _StrictModel(BaseModel):
+    """Refuses unknown fields: ignoring a misspelled one would change the scenario."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class GeoOrigin(_StrictModel):
     """ENU origin of the sim world frame in WGS84 geodetic coordinates."""
 
     lat: float = Field(..., ge=-90.0, le=90.0)
@@ -28,7 +34,7 @@ class GeoOrigin(BaseModel):
     altitude: float = Field(default=0.0, description="meters above sea level")
 
 
-class CollisionSpec(BaseModel):
+class CollisionSpec(_StrictModel):
     """Collision geometry. Never derived from visual appearance."""
 
     kind: CollisionKind
@@ -41,7 +47,7 @@ class CollisionSpec(BaseModel):
     )
 
 
-class VisualSpec(BaseModel):
+class VisualSpec(_StrictModel):
     """Visual presentation only; authors may edit freely without physics impact."""
 
     kind: VisualKind
@@ -51,14 +57,14 @@ class VisualSpec(BaseModel):
     ref: Optional[str] = None
 
 
-class SpawnSpec(BaseModel):
+class SpawnSpec(_StrictModel):
     position: List[float] = Field(..., min_length=3, max_length=3, description="meters")
     quaternion_xyzw: List[float] = Field(
         default_factory=lambda: [0.0, 0.0, 0.0, 1.0], min_length=4, max_length=4
     )
 
 
-class SensorMount(BaseModel):
+class SensorMount(_StrictModel):
     parent_frame: str = Field(default="robot/base")
     position: List[float] = Field(
         default_factory=lambda: [0.0, 0.0, 0.0], min_length=3, max_length=3
@@ -68,7 +74,7 @@ class SensorMount(BaseModel):
     )
 
 
-class SensorSpec(BaseModel):
+class SensorSpec(_StrictModel):
     sensor_id: str = Field(..., min_length=1, max_length=64)
     sensor_type: SensorKind
     rate_hz: float = Field(..., gt=0.0, le=1000.0)
@@ -79,7 +85,7 @@ class SensorSpec(BaseModel):
     )
 
 
-class EntitySpec(BaseModel):
+class EntitySpec(_StrictModel):
     name: str = Field(..., min_length=1, max_length=128, description="stable within scenario")
     entity_type: NonRobotEntityRole
     spawn: SpawnSpec
@@ -101,7 +107,7 @@ class RobotSpec(EntitySpec):
     sensors: List[SensorSpec] = Field(default_factory=list)
 
 
-class EnvironmentSpec(BaseModel):
+class EnvironmentSpec(_StrictModel):
     weather: str = Field(default="clear")
     time_of_day: str = Field(default="noon")
 
@@ -117,7 +123,7 @@ def epoch_ns_from_iso(value: str) -> int:
     return (delta.days * 86_400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1_000
 
 
-class ProvenanceSpec(BaseModel):
+class ProvenanceSpec(_StrictModel):
     """Author-supplied provenance; runtime fields are added later by the sim."""
 
     label: Optional[str] = None
@@ -125,7 +131,7 @@ class ProvenanceSpec(BaseModel):
     schema_version: str = "provenance-v1"
 
 
-class ScenarioManifest(BaseModel):
+class ScenarioManifest(_StrictModel):
     """Reproducible scenario manifest (roboreco-manifest-v1)."""
 
     schema_version: Literal["roboreco-manifest-v1"] = SCHEMA_VERSION

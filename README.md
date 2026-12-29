@@ -310,6 +310,8 @@ cal = runner.calibrations()       # per-sensor intrinsics/extrinsics blocks
   in a manifest, `parent_link="forearm_link"` in Python. `base`, `base_link` and `root`
   mean the root link; an unknown link is an error that lists the robot's links. Each
   reading, and each recorded sensor message, carries the sensor's `pose_world`.
+- Depth images are in metres, and infinite where the camera saw no surface.
+- A manifest with a field that does not exist is refused, and the error names the field.
 
 **MCAP recordings `roboreco-v1`.** `pip install -e ".[record]"` in `backend/`, then:
 

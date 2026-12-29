@@ -1,6 +1,7 @@
 {
   "$defs": {
     "CollisionSpec": {
+      "additionalProperties": false,
       "description": "Collision geometry. Never derived from visual appearance.",
       "properties": {
         "box": {
@@ -65,6 +66,7 @@
       "type": "object"
     },
     "EntitySpec": {
+      "additionalProperties": false,
       "properties": {
         "collision": {
           "$ref": "#/$defs/CollisionSpec"
@@ -134,6 +136,7 @@
       "type": "object"
     },
     "EnvironmentSpec": {
+      "additionalProperties": false,
       "properties": {
         "time_of_day": {
           "default": "noon",
@@ -150,6 +153,7 @@
       "type": "object"
     },
     "GeoOrigin": {
+      "additionalProperties": false,
       "description": "ENU origin of the sim world frame in WGS84 geodetic coordinates.",
       "properties": {
         "altitude": {
@@ -179,6 +183,7 @@
       "type": "object"
     },
     "ProvenanceSpec": {
+      "additionalProperties": false,
       "description": "Author-supplied provenance; runtime fields are added later by the sim.",
       "properties": {
         "label": {
@@ -215,6 +220,7 @@
       "type": "object"
     },
     "RobotSpec": {
+      "additionalProperties": false,
       "properties": {
         "collision": {
           "$ref": "#/$defs/CollisionSpec"
@@ -286,6 +292,7 @@
       "type": "object"
     },
     "SensorMount": {
+      "additionalProperties": false,
       "properties": {
         "parent_frame": {
           "default": "robot/base",
@@ -315,6 +322,7 @@
       "type": "object"
     },
     "SensorSpec": {
+      "additionalProperties": false,
       "properties": {
         "calibration": {
           "anyOf": [
@@ -374,6 +382,7 @@
       "type": "object"
     },
     "SpawnSpec": {
+      "additionalProperties": false,
       "properties": {
         "position": {
           "description": "meters",
@@ -402,6 +411,7 @@
       "type": "object"
     },
     "VisualSpec": {
+      "additionalProperties": false,
       "description": "Visual presentation only; authors may edit freely without physics impact.",
       "properties": {
         "color_rgba": {
@@ -451,6 +461,7 @@
     }
   },
   "$id": "https://mullassery.github.io/roboreco/schemas/manifest-v1",
+  "additionalProperties": false,
   "description": "Reproducible scenario manifest (roboreco-manifest-v1).",
   "properties": {
     "duration_s": {
